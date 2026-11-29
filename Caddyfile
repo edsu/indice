@@ -13,14 +13,15 @@
 # forwards nothing otherwise. indice decides which routes are privileged, using typed
 # Curator/Admin extractors that turn a missing check into a compile error.
 #
-# An earlier version of this file kept a second copy of indice's privilege policy
-# (`path /manage/* /api/*`, `not path /api/search*`) so it could start a login
-# before indice answered 403. We had to update that copy by hand whenever the
-# router changed, and we forgot. `GET /api/annotations` is a public route, the
-# matcher caught it anyway, and logged-out visitors lost the annotations panel
-# inside replay. The fetch failed without logging anything, so the bug sat there
-# until someone went looking. We gave up a nicer redirect to get one place that
-# knows who may do what.
+# Keep it that way: don't copy indice's route policy into a matcher here (such as
+# `path /manage/* /api/*`) to start a login before indice answers 403. A copy has
+# to be updated by hand whenever the router changes, and one that falls behind
+# gates public routes. `GET /api/annotations` is public, and replay fetches it
+# for logged-out visitors, so gating it empties their annotations panel without
+# logging anything. indice's own policy is tested
+# (`tests/authz.rs::every_management_route_demands_the_right_privilege`); a copy
+# here would not be. The cost is that a logged-out visitor who opens a management
+# page gets a 403 instead of a login redirect.
 #
 # Caddy's reverse_proxy preserves Range, Accept-Ranges and Content-Range, and
 # streams rather than buffering, so ReplayWeb.page's ranged reads of /files/{id}

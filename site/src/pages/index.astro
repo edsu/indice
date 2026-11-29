@@ -231,7 +231,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, ''); // no trailing slash
             </div>
             <div class="step">
               <h3>Serve</h3>
-              <p>Run the single binary. It serves the read-only reading room over HTTP.</p>
+              <p>Run the single binary. It serves the reading room over HTTP, and the workroom to whoever may curate.</p>
               <p><code>indice serve</code></p>
             </div>
             <div class="step">
@@ -321,8 +321,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, ''); // no trailing slash
               <p class="eyebrow">Curate in the workroom</p>
               <h2 style="font-size:1.8rem;margin:0 0 0.8rem;">Turn the reading room into a workroom.</h2>
               <p style="color:#3a3a3a;">
-                Run in management mode or behind an SSO provider
-                and a manila band marks write mode: add archives, import from
+                On your own machine or behind an SSO provider,
+                a manila band marks write mode: add archives, import from
                 Browsertrix or Archive-It, and write finding aids in place, without
                 the command line.
               </p>
@@ -331,7 +331,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, ''); // no trailing slash
             <div class="shot">
               <figure>
                 <div class="frame">
-                  <Image src={workroom} alt="indice in management mode: a clay-accented app bar with a Manage chip and a New collection button" widths={[560, 1120]} sizes={shotSizes} />
+                  <Image src={workroom} alt="indice as a curator sees it: a clay-accented app bar with a Manage chip and a New collection button" widths={[560, 1120]} sizes={shotSizes} />
                 </div>
                 <figcaption><b>Workroom mode.</b> The clay accent and “Manage” chip signal you're editing the archive.</figcaption>
               </figure>
@@ -390,9 +390,10 @@ Download from the releases page</pre>
             </div>
             <div class="card">
               <h3>Docker</h3>
-              <pre>docker run -p 8080:8080 \
+              <pre>docker run -p 127.0.0.1:8080:8080 \
   -v indice-data:/data \
-  ghcr.io/edsu/indice:latest</pre>
+  ghcr.io/edsu/indice:latest \
+  serve --bind 0.0.0.0:8080 --home /data</pre>
               <p class="note">Or the <a href={`${base}/docs/guides/deploy/`}>compose stack</a> with automatic HTTPS.</p>
             </div>
           </div>

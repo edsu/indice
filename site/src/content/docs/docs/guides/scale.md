@@ -39,4 +39,4 @@ So each PDF is read in a process of its own, one at a time, and that process is 
 
 ## Index health
 
-A search fans out across every segment, so a fragmented index is a slow one. indice compacts the index on its own: `index` and the management-mode import **auto-compact** when they detect fragmentation, `serve` warns at startup if the index it opens is fragmented, and `indice optimize` merges segments on demand, which reclaims disk from deleted crawls *and* sweeps orphaned segment files left behind by an interrupted (Ctrl-C'd) run. The next `index` run cleans up after an interrupted ingest.
+A search fans out across every segment, so a fragmented index is a slow one. indice compacts the index on its own: `index` and the workroom's import **auto-compact** when they detect fragmentation, `serve` warns at startup if the index it opens is fragmented, and `indice optimize` merges segments on demand, which reclaims disk from deleted crawls *and* sweeps orphaned segment files left behind by an interrupted (Ctrl-C'd) run. The next `index` run cleans up after an interrupted ingest.

@@ -46,8 +46,8 @@ parses, and re-serializing it does not gain the key.
 
 ## Renaming a field without a migration
 
-The manifest used to call the WACZ location `path`. When it grew to cover remote
-sources, `path` became the wrong word, and the new name is `source`:
+Older manifests call the WACZ location `path`, which is the wrong word once a
+crawl can live at a URL. The current name is `source`:
 
 ```rust
 /// The WACZ location. Older manifests used the key `path`.

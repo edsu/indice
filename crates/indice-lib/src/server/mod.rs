@@ -128,7 +128,7 @@ impl Access {
         }))
     }
 
-    /// The forward-auth settings, or `None` in local mode.
+    /// The forward-auth settings, or `None` on a workstation.
     pub(super) fn forward_auth(&self) -> Option<&ForwardAuth> {
         match &self.0 {
             AccessKind::Local => None,

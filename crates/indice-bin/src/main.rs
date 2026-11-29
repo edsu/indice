@@ -171,7 +171,7 @@ enum Commands {
         /// person naming the address is then not necessarily the person who
         /// runs the machine, and a URL makes the server knock on doors inside
         /// your network. Turn this on if you serve WACZs from an internal host.
-        /// No effect on a workstation, which never restricted it.
+        /// A workstation always allows internal hosts.
         #[arg(long)]
         allow_internal_fetch: bool,
 
@@ -195,7 +195,7 @@ enum Commands {
         #[arg(long, value_name = "ADDR")]
         replay_bind: Option<String>,
     },
-    /// Rebuild the search index from collections.json (re-fetches remote sources).
+    /// Rebuild the search index from the manifest (re-fetches remote sources).
     Reindex {
         /// indice home directory (holds archive/ and index/).
         #[arg(long, default_value = ".")]
@@ -592,7 +592,7 @@ enum CrawlCmd {
 enum CollectionCmd {
     /// Create or update a collection's finding-aid metadata (created if it
     /// doesn't exist). Structured fields go to YAML front-matter; the narrative
-    /// prose is the Markdown body of a committable `collections/<slug>.md` — set
+    /// prose is the Markdown body of a committable `collections/<slug>/README.md` — set
     /// it with --narrative[-file], or just hand-edit that file.
     Set {
         /// Collection name (its id is a slug of this).
@@ -1252,10 +1252,10 @@ async fn run(cli: Cli) -> Result<()> {
                     .ok()
                     .filter(|s| !s.is_empty())
             });
-            // Not read at all in local mode, where the cross-site check uses
+            // Not read at all on a workstation, where the cross-site check uses
             // the request's own loopback Host. Refusing to start over a typo in
             // a value this shape never uses would be wrong: one env file is
-            // commonly shared between a server and a laptop.
+            // commonly shared between a server and a workstation.
             if !access_is_local {
                 let Some(raw) = site_url else {
                     eprintln!(
