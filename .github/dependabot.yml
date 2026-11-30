@@ -28,3 +28,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The indice.page site (Astro + Starlight). Without this entry an advisory
+  # against its lockfile raises an alert but no PR to fix it.
+  - package-ecosystem: npm
+    directory: "/site"
+    schedule:
+      interval: weekly
+    groups:
+      site-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
