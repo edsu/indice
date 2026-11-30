@@ -8,7 +8,7 @@
 //! alongside the finding aid and crawl notes — so they diff cleanly and travel
 //! with the collection in version control.
 //!
-//! This module is the **storage layer** only (bead `gnqf.2`): the data model
+//! This module is the **storage layer** only: the data model
 //! plus read/write helpers. Deciding *which* collection a capture belongs to,
 //! authenticating the author, and rendering all live at higher layers.
 //!
