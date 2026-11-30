@@ -144,7 +144,7 @@ services:
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       # Generic OIDC rather than a provider-specific integration. Every
       # provider-specific one in oauth2-proxy carries its own quirks: the GitHub
-      # one, which this stack used to ship, calls GitHub's /user/orgs on every
+      # one, for example, calls GitHub's /user/orgs on every
       # login and so demands `read:org` from people whose organizations indice
       # never looks at. The OIDC provider makes no calls beyond the issuer's own
       # endpoints, and it speaks to Google, Microsoft Entra, Okta, Auth0,

@@ -36,8 +36,7 @@ Everything here points at real code in
 like `collections::CollectionId` or `index::ingest::Ingest`: a module path and an
 item, which you can grep for.
 
-None of them are line numbers. An earlier version of this primer cited
-`collections.rs` by line, and by the time anyone checked, that line was blank and
-the type had moved twice. A line number rots on every edit above it without
-giving any signal. An item name survives most edits, and when it does change,
+None of them are line numbers. A line number rots on every edit above it without
+giving any signal: the cited line ends up blank, or in the middle of something
+else, long before anyone notices. An item name survives most edits, and when it does change,
 you can grep for the new one.

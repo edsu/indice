@@ -368,7 +368,7 @@ pub(super) fn resolve_caller(
     headers: &HeaderMap,
 ) -> Option<(Principal, Evidence)> {
     let Some(fa) = &state.forward_auth else {
-        // Local mode: loopback-only (enforced at startup), so the operator is
+        // A workstation: loopback-only (enforced at startup), so the operator is
         // the admin and the roster has no authentication to filter.
         return Some((Principal::local_operator(), Evidence::Loopback));
     };
@@ -391,8 +391,8 @@ pub(super) fn resolve_caller(
 /// additionally require [`Evidence::admits_writes`].
 pub(super) fn admin_ctx(state: &AppState, headers: &HeaderMap) -> (bool, Option<String>) {
     match resolve_caller(state, headers) {
-        // Local mode has no login and no distinct identities, so there is no
-        // "signed in as" to show — matching what the appbar did before roles.
+        // A workstation has no login and no distinct identities, so there is
+        // no "signed in as" to show.
         Some((p, Evidence::Loopback)) => (p.role().can_curate(), None),
         Some((p, _)) => (p.role().can_curate(), Some(p.display_name().to_string())),
         None => (false, None),
@@ -803,7 +803,7 @@ fn session_cookie_user(fa: &ForwardAuth, headers: &HeaderMap) -> Option<String> 
 /// front proxy's login. Once
 /// authenticated it bounces the browser back to the page it came from (the
 /// `Referer`, if it's a local path) so that page re-renders with its management
-/// chrome. In local-trust mode there is no login, so it just redirects home.
+/// chrome. On a workstation there is no login, so it just redirects home.
 pub(super) async fn manage_login(headers: HeaderMap) -> Response {
     let dest = headers
         .get(axum::http::header::REFERER)

@@ -11,7 +11,7 @@ indice serve        # http://127.0.0.1:8080
 
 On a workstation that is the whole setup. Whoever reaches the port is the operator, so there is no login and no roster. On a server, `users.yaml` decides who may change what, and a visitor who is not listed sees the reading room.
 
-![The indice homepage in management mode: a clay "MANAGE" chip in the app bar, a clay accent throughout, and a "+ New collection" button above the collection cards](../../../../assets/docs/workroom-home.png)
+![The indice homepage as a curator sees it: a clay "MANAGE" chip in the app bar, a clay accent throughout, and a "+ New collection" button above the collection cards](../../../../assets/docs/workroom-home.png)
 
 What the controls are:
 

@@ -23,7 +23,7 @@ indice index <files>                  indice serve
        │                                       │
        ├── HTML text ──► Tantivy              ├── GET /             → homepage
        ├── WACZ metadata ──► Tantivy          ├── GET /search?q=    → search results
-       └── manifest ───► collections.json     ├── GET /api/search   → search JSON
+       └── manifest ───► waczs.json           ├── GET /api/search   → search JSON
                                               ├── GET /files/{id}   → WACZ byte-range
                                               └── GET /crawl/{id}/{ts}/{url} → viewer
                                                      │ frames
@@ -46,18 +46,22 @@ indice/
 ├── crates/
 │   ├── indice-lib/        (all logic - importable in tests)
 │   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── index.rs     - Indexing pipeline orchestration
-│   │       ├── search.rs    - Tantivy schema, indexing, query execution, snippets
-│   │       ├── server.rs    - Axum router and all HTTP handlers
-│   │       ├── collections.rs - Collection manifest (collections.json)
-│   │       ├── warc.rs      - WARC record iteration and HTML extraction
-│   │       ├── wacz.rs      - WACZ ZIP handling, datapackage.json, CDX reader
-│   │       ├── thumbnail.rs - Representative-image thumbnails (og:image → cached JPEG)
-│   │       └── http_range.rs - Read+Seek over HTTP range requests (remote streaming)
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── index/       - Indexing pipeline (ingest/), reindex, locks, manifest writes
+│   │   │   ├── search/      - Tantivy schema, queries, facets, text extraction
+│   │   │   ├── server/      - Axum routers and HTTP handlers, auth, limits
+│   │   │   ├── views/       - HTML templates
+│   │   │   ├── collections.rs - Manifest (waczs.json) and finding aids
+│   │   │   ├── warc.rs      - WARC record iteration
+│   │   │   ├── wacz.rs      - WACZ ZIP handling, datapackage.json, CDX reader
+│   │   │   ├── wacz_build.rs - Packaging WARCs into a WACZ
+│   │   │   ├── browsertrix.rs, archiveit.rs - Importers
+│   │   │   ├── thumbnail.rs - Representative-image thumbnails (og:image → cached JPEG)
+│   │   │   └── http_range.rs - Read+Seek over HTTP range requests (remote streaming)
+│   │   └── static/replay/   (ReplayWebPage assets - embedded at compile time)
 │   └── indice-bin/        (thin CLI entry point)
 │       └── src/main.rs      - Clap CLI, subcommand dispatch, tokio::main
-└── static/replay/           (ReplayWebPage assets - embedded at compile time)
 ```
 
 ---
@@ -83,24 +87,24 @@ indice wacz build     [--home <DIR>] --collection <NAME> [--name <NAME>] [--titl
 Every command takes `--home <DIR>` (default `.`). The home directory holds
 `<home>/archive/` (WACZ files) and the derived `<home>/index/` (Tantivy index +
 `waczs.json`), alongside the git-committable curatorial `<home>/collections/`
-and `<home>/crawls/` finding aids (see *Collection Management*). Keeping them
+crawl notes under each collection's `crawls/` (see *Collection Management*). Keeping them
 together makes a home folder portable - move it to another disk or machine and
 it still resolves.
 
 - `index`: indexes one or more `.wacz` files or `http(s)://` URLs - at least one argument is required. **CDX-guided extraction is the default** for every WACZ (local or remote), reading only the records the CDX lists; a remote URL is read over HTTP range requests with no download, a local file straight from disk (see *Indexing Pipeline*). It falls back to a full WARC scan only when a WACZ can't be CDX-guided (deflated WARCs, or no readable CDX). `--download` fetches a remote WACZ into `<home>/archive/<collection-slug>/` for a durable local copy instead of streaming it in place. A local WACZ may live anywhere: indice files it into `<home>/archive/<collection-slug>/` — **moving** it if it already sits under `archive/` (reorganizing within its own space), **copying** it otherwise (leaving the original intact) — and stores the source relative to home, so the home directory stays self-contained and the archive is browsable by collection. A directory or a non-`.wacz` file is an error with guidance; index several at once with a shell glob. Extracts searchable page text (HTML, rendered `urn:text` or `pages/*.jsonl` text, PDFs), reads `datapackage.json` + `warcinfo` for provenance, records the SHA-256 of each local WACZ, and updates the manifest. **`--collection <NAME>` is required** — every crawl belongs to a curated collection (created if new); there are no auto singletons. Indexing a glob into one collection (`indice index archive/*.wacz --collection "…"`) makes that a decide-once cost. `--from-file <FILE>` (or `-f -` for stdin) reads a newline-delimited list of files/URLs, ignoring blank lines and `#` comments, and combines with any positional args. Progress is shown as a bar on an interactive terminal; `-v`/`--verbose` replaces it with `DEBUG` logs (see *Indexing Pipeline → Progress reporting*). (A bare `index` with no arguments prints guidance pointing to `index archive/*.wacz` and `reindex`.)
 - `reindex`: rebuild the full-text index from the sources already recorded in the manifest, preserving collection membership and metadata. Unlike `index`, this re-indexes every registered source - including remote URLs, which are re-fetched - and recreates the Tantivy index from scratch, so a schema change is picked up. It is *resilient*: a source that can't be indexed - a missing local file, or a remote source still failing after the retry budget - is skipped with a warning rather than aborting the whole rebuild, so one bad source can't torch a long reindex over many. The skipped source's manifest entry is preserved, the mostly-rebuilt index is still committed (usable), and if anything was skipped the command exits non-zero with a summary count - so a partial rebuild is visible to a human *and* to cron/CI, and re-running once the cause is fixed picks the skipped sources back up. Like `index`, it takes `--concurrency <N>` (records fetched at once per source) and shows the same per-WACZ progress bar on an interactive terminal (`-v`/`--verbose` swaps it for `DEBUG` logs) - welcome here since a full reindex re-streams every source. This is the intended way to migrate the index after a schema change (see below).
-- `optimize`: compacts the full-text index in place by **merging Tantivy segments** down toward `--max-segments` (default 8), **without re-reading any sources** — far cheaper than `reindex`. Every query (and `facet_overview`, and URL-grouping) fans out across *all* segments, so an index that has fragmented into hundreds/thousands of tiny segments — which happens when Tantivy's background merges fail (classically, on a full disk, since a merge needs transient ~2× space) — makes every search slow. `optimize` merges smallest-first in bounded batches, waiting for each merge before the next, so peak transient disk stays ~one batch rather than a second copy of the whole index; a smaller `--max-segments` compacts more but raises that peak (~index size / target). Needs a writer (takes the write lock) and some free disk; reports `before → after` segment counts. (`SearchIndex::segment_count()` exposes the health signal.) You rarely run it by hand: `index` and the server's bulk import **auto-compact** at the end of a run when they detect the index has fragmented past `FRAGMENTED_SEGMENT_THRESHOLD` (`index::optimize_if_fragmented`), so a big batch leaves a tidy index without the operator remembering — `index --no-optimize` opts out (and instead logs a reminder), and a healthy index or a single incremental add stays under the threshold and is left untouched. `serve` warns at startup if the index it opens is fragmented. (Running out of disk mid-ingest is *not* a correctness problem — Tantivy's commit is atomic, so an uncommitted WACZ simply re-indexes on re-run; the only symptom is a valid-but-fragmented index, which the auto-compaction and warnings now surface. A free-space preflight and segment-creation throttling were considered and deliberately dropped as premature; see `rustyweb-scale-footprint-qw5`.)
-- `serve`: opens Tantivy read-only (so `index` can run concurrently), starts Axum. Defaults: `127.0.0.1:8080`. **Every index read runs on the blocking pool** (`AppState::read_index`), never inline on the async runtime: Tantivy is synchronous and CPU-bound, so a handful of concurrent expensive queries would otherwise occupy every tokio worker and stop the whole server, `/health` included. The same rule the ingest already followed for writes, applied to reads. Requests that should be quick carry a 30-second timeout answering `503`, and on a server they are also limited per client and in total (`server::limits`: a token bucket per client, keyed by IP and by /64 for IPv6, with `X-Forwarded-For` believed only from a peer on this machine or network and read from the right; curators and admins exempt; `/files` limited by open streams held for the body's lifetime rather than by rate, because one replay makes hundreds of ranged reads; `/health` outside every limit so a busy server is not restarted by its orchestrator). A refusal is logged once when it starts, naming the address the limit charged and which limit, and once when its 60-second window ends, with the count; the per-request log line for a refused request is `debug`. A line per refusal would name the proxy rather than the client, not say which limit fired, and turn a flood the limits correctly refuse into a flood of log lines; `/files/{id}`, the SSE progress stream, the upload and the import browse endpoints are deliberately outside it, and are separate `Router`s rather than a list of exempt paths so the two cannot drift apart.
-  - **The write surface** is always mounted on top of the read-only site. There is no flag for it and no mode without it: whether you may use a route is an authorization question, answered by typed `Curator`/`Admin` extractors and `users.yaml`, so an anonymous caller gets `403` rather than `404`. There is no read-only shape: a server you cannot write to sends you back to the command line the first time you need to fix a finding aid.
+- `optimize`: compacts the full-text index in place by **merging Tantivy segments** down toward `--max-segments` (default 8), **without re-reading any sources** — far cheaper than `reindex`. Every query (and `facet_overview`, and URL-grouping) fans out across *all* segments, so an index that has fragmented into hundreds/thousands of tiny segments — which happens when Tantivy's background merges fail (classically, on a full disk, since a merge needs transient ~2× space) — makes every search slow. `optimize` merges smallest-first in bounded batches, waiting for each merge before the next, so peak transient disk stays ~one batch rather than a second copy of the whole index; a smaller `--max-segments` compacts more but raises that peak (~index size / target). Needs a writer (takes the write lock) and some free disk; reports `before → after` segment counts. (`SearchIndex::segment_count()` exposes the health signal.) You rarely run it by hand: `index` and the server's bulk import **auto-compact** at the end of a run when they detect the index has fragmented past `FRAGMENTED_SEGMENT_THRESHOLD` (`index::optimize_if_fragmented`), so a big batch leaves a tidy index without the operator remembering — `index --no-optimize` opts out (and instead logs a reminder), and a healthy index or a single incremental add stays under the threshold and is left untouched. `serve` warns at startup if the index it opens is fragmented. (Running out of disk mid-ingest is *not* a correctness problem — Tantivy's commit is atomic, so an uncommitted WACZ simply re-indexes on re-run; the only symptom is a valid-but-fragmented index, which the auto-compaction and warnings surface. A free-space preflight and segment-creation throttling were considered and deliberately dropped as premature; see `rustyweb-scale-footprint-qw5`.)
+- `serve`: opens Tantivy read-only (so `index` can run concurrently), starts Axum. Defaults: `127.0.0.1:8080`. **Every index read runs on the blocking pool** (`AppState::read_index`), never inline on the async runtime: Tantivy is synchronous and CPU-bound, so a handful of concurrent expensive queries would otherwise occupy every tokio worker and stop the whole server, `/health` included. Writes follow the same rule. Requests that should be quick carry a 30-second timeout answering `503`, and on a server they are also limited per client and in total (`server::limits`: a token bucket per client, keyed by IP and by /64 for IPv6, with `X-Forwarded-For` believed only from a peer on this machine or network and read from the right; curators and admins exempt; `/files` limited by open streams held for the body's lifetime rather than by rate, because one replay makes hundreds of ranged reads; `/health` outside every limit so a busy server is not restarted by its orchestrator). A refusal is logged once when it starts, naming the address the limit charged and which limit, and once when its 60-second window ends, with the count; the per-request log line for a refused request is `debug`. A line per refusal would name the proxy rather than the client, not say which limit fired, and turn a flood the limits correctly refuse into a flood of log lines; `/files/{id}`, the SSE progress stream, the upload and the import browse endpoints are deliberately outside it, and are separate `Router`s rather than a list of exempt paths so the two cannot drift apart.
+  - **The write surface** is always mounted on top of the read-only site. Whether you may use a route is an authorization question, answered by typed `Curator`/`Admin` extractors and `users.yaml`, so an anonymous caller gets `403` rather than `404`. There is no read-only shape: a server you cannot write to sends you back to the command line the first time you need to fix a finding aid.
     - `POST /api/archives` — reuses the exact `index::Ingest::index_location` path the CLI uses to add a crawl to a collection (a local path is copied into `archive/`; an `http(s)://` URL is streamed in place). **Over HTTP the location must be a URL.** A path on the server's own disk is refused in both shapes: on a server it would let an approved stranger make the machine read any `.wacz` it can reach and file it into a collection they can read back, and on a workstation it buys nothing, since the file is already on the disk and `indice index` is a shorter route than a web form. The CLI takes a path, which is how a mounted archive volume is accessioned, and a curator uses the upload endpoint, which carries the bytes rather than naming someone else's file. **A URL must also resolve to a public address** once an auth proxy is configured, so a curator cannot point the server at the operator's internal network, cloud metadata at 169.254.169.254 included; `--allow-internal-fetch` opts back in for a site that serves WACZs from an internal host. That check lives in the resolver (`http_range::PublicOnlyResolver`) rather than before the request, so there is one DNS lookup and no rebinding window between validating a name and connecting to it. It also **ignores any proxy in the environment**: when ureq has a proxy it hands the connector an empty address list and lets the proxy resolve the target, so the resolver would never see the address being guarded, while the proxy's own address would be checked instead. A site that can only reach the internet through an egress proxy therefore needs `--allow-internal-fetch`, which is the honest trade against a guard that quietly does nothing on exactly the networks it was written for. Runs on a blocking thread (returns a job id immediately), streams progress over Server-Sent Events at `GET /api/archives/{id}/events`, and on success **hot-reloads** the read-only searcher (held behind an `RwLock<Arc<SearchIndex>>`, swapped for a freshly-opened index) so new results appear without a restart. The server still never holds Tantivy's write lock itself — the ingest opens its own short-lived writer, exactly as the CLI does.
     - `POST /api/archives/upload` — same as above but for a **browser file upload** (multipart/form-data): the `.wacz` bytes are streamed to a temp file under `<home>/tmp`, indexed exactly like a local path (copied into `archive/`), then the temp is deleted. axum's 2 MB default body limit is replaced on this route by `uploads.max_mb` plus room for multipart framing, or lifted when that is unset (see *Operator config*). Reuses the same job + SSE + reload machinery as `/api/archives`.
     - `POST /api/collections` — create/edit a collection finding aid (wraps `index::set_collection`); form-encoded, POST-redirect-GET. No searcher reload needed (the homepage re-reads the manifest per request).
     - `POST /api/crawls/{id}/delete` · `POST /api/collections/{id}/delete` — remove content (wraps `index::delete_crawl` / `delete_collection`). A crawl delete drops its documents from Tantivy (delete-by-`crawl_id` term + commit), removes its manifest entry and — for a `File` source, when no other entry references the file — its local WACZ + thumbnail, then hot-reloads the searcher. Order is docs → files → manifest entry so a crash mid-delete is safe to re-run. A collection delete removes the grouping (empty by default; `with_crawls` also deletes every member crawl). Takes the same write lock as an add; a red *danger zone* on the crawl/collection pages gates it behind expand-then-confirm. Also `indice crawl delete <id>` / `collection delete <id|name> [--with-crawls]` on the CLI (with a `--yes`-skippable prompt). A delete only tombstones the docs, so the index doesn't shrink immediately; `indice optimize` reclaims the space by rewriting any segment that carries deletes (an expunge pass that runs regardless of `--max-segments`, since the count-based merge alone skips a small-but-tombstoned index).
-    - **Edit-in-place UI.** There is no separate management area: for a caller who may write, the ordinary pages become an editable *workroom*, marked by a manila header band and manila edit actions; reading content keeps the reading accent for a curator too, so reading never looks like editing, and manila stays well clear of the error red. The homepage collection list gains **+ New collection** and per-card **Edit**; each collection page gains **Edit collection** and **+ Add crawls**. Only the two multi-step accessions have dedicated pages — the finding-aid form (`GET /manage/collections/new`, `GET /manage/edit/{id}`) and the add-crawls desk (`GET /manage/add?collection=…`, with source tabs: upload, path-URL, and the Browsertrix and Archive-It browse-and-import wizards). One design system: tokens by role in `static/assets/tokens.css` (shared with the replay viewer, split into a layer an operator theme may override and a fixed semantic one), the reading accent an archive box's blue-grey, the workroom accent manila; the system serif for the archive's own words and the sans for the chrome; one outline button whose colour says whether it reads or edits; no separate stylesheet.
+    - **Edit-in-place UI.** There is no separate management area: for a caller who may write, the ordinary pages become an editable *workroom*, marked by a manila header band and manila edit actions; reading content keeps the reading accent for a curator too, so reading never looks like editing, and manila stays well clear of the error red. The homepage collection list gains **+ New collection** and per-card **Edit**; each collection page gains **Edit collection** and **+ Add crawls**. Only the two multi-step accessions have dedicated pages — the finding-aid form (`GET /manage/collections/new`, `GET /manage/edit/{id}`) and the add-crawls desk (`GET /manage/add?collection=…`, with source tabs: upload, URL, and the Browsertrix and Archive-It browse-and-import wizards). One design system: tokens by role in `static/assets/tokens.css` (shared with the replay viewer, split into a layer an operator theme may override and a fixed semantic one), the reading accent an archive box's blue-grey, the workroom accent manila; the system serif for the archive's own words and the sans for the chrome; one outline button whose colour says whether it reads or edits; no separate stylesheet.
     - **Authorization.** Authentication answers *who*; a separate, small model answers *what they may do*. Three **ordered** roles — `Reader` (anonymous, or authenticated but not on the roster), `Curator`, `Admin` — so every check is one comparison and each role contains the one below it. Communicated as one line: **curators add and describe; admins remove, moderate, and act as the instance.** Curators accession and describe (create collections, add crawls by URL or upload, edit finding aids, annotate), and may undo their own work: delete a crawl **they** accessioned, and edit/delete their own notes. Admins additionally delete any crawl, delete a collection, moderate anyone's notes, and import from Browsertrix and Archive-It. Imports are an admin's because the line is *whose credentials are spent*, not *whether something is added*: they act through the instance's own accounts, and the browse endpoints would let a curator enumerate those accounts even though they write nothing. The accession desk shows a curator only the Upload and URL tabs. Custody is recorded on the object — `Wacz.added_by`, `Collection.created_by`/`updated_by`, all additive so existing manifests and finding aids load unchanged — and stores the `SubjectId`, never a display name, since those pages are public; names resolve through `users.yaml` at render time. Crawl custody is recorded by the ingest itself (`Ingest::actor`), so each crawl is attributed as it is written and a part-way failure attributes exactly what committed; `record::upsert` prefers any custody already on the entry, which both preserves it across a reindex and means re-indexing someone else's crawl cannot transfer it. An unattributed crawl is nobody's, so only an admin may remove it. Ownership deliberately governs *leaves* and not *containers*: "delete what you created" breaks the moment someone else adds crawls to your collection, and a rule needing that exception is no longer explainable. Roles come from a committable `<home>/users.yaml` (id, display name, role, prior-address aliases); **absent file ⇒ every authenticated user is an admin**. That default is reachable only on a workstation: a server **refuses to start** without a roster rather than hand the delete button to the first stranger its identity provider admits, and there is deliberately no flag to opt out, since an opt-out would mostly be found by whoever wanted the error to stop. The roster is re-read when the file changes (`Roster`, a `(mtime, len)` stamp checked per resolution), so approving a colleague is an edit rather than a restart; a reload that comes back malformed, or finds the file deleted, keeps the last good roster and logs, because both failures would otherwise widen access to that same permissive default. Moderation is tracked as a capability *separate* from the role rather than derived from it, precisely because those come apart here: deriving it would let the permissive default quietly grant every signed-in user power over other people's notes. An empty-but-present roster means "nobody" and is honored. Enforcement is by axum extractor: `Curator`/`Admin` are also *witness types* whose field is private to `server::auth`, so one cannot be fabricated — a handler declares its privilege in its own signature, and the privileged helpers take a `&Curator`/`&Admin` they can't be called without, making a forgotten gate a compile error rather than a silent exposure. A third type, `Evidence` (`Loopback`/`Proxy`/`Cookie`), makes "the display cookie renders chrome but never authorizes a write" a compiler-checked rule instead of a comment.
     - **Auth.** [`Access`](crates/indice-lib/src/server/mod.rs), one of two:
       - **Local** (`Access::local`, a workstation): every caller is trusted, so the operator is the admin and there is no login; `users.yaml` is not consulted. The constructor refuses a non-loopback address, and `serve_on_listeners` re-checks against the real socket, because only the bound listener knows what it actually got. A loopback bind is where the promise stops: it keeps indice off the network, and it says nothing about who reaches the port. Another account on the machine, a second shell, `ssh -L`, `tailscale serve`, all of them get the operator's rights, so this is a claim about the machine and not about a person; *Threat Model* says why inspecting `Host` cannot narrow it. On every request, read or write and on both listeners, the `Host` (or HTTP/2 authority) must be a loopback name when there is one, and a write that carries an `Origin` must match it; a request with neither is not a browser, and passes. That is a browser-only rule aimed at DNS rebinding rather than at tunnels: it refuses a browser reaching the port through `tailscale serve`, and lets `curl -H 'Host: localhost'` through the same tunnel.
-      - **Forward-auth** (`--auth-proxy-header <HEADER> --auth-proxy-secret <SECRET>`): for running as a service. indice sits behind an authenticating reverse proxy that performs the real login (SSO/OIDC/SAML) and injects the authenticated user in `<HEADER>` (e.g. `X-Forwarded-Email`). Management routes are wrapped in middleware that allows a request only if it carries a non-empty identity in that header **and** the shared `SECRET` in `X-Indice-Auth-Secret` (a static header the proxy adds — *not* the IdP). Requiring the secret is what makes trusting the identity header safe: a client that forges the identity header, or a request that skipped the proxy, lacks the secret and gets 403. indice stores no passwords and speaks to no IdP: the proxy owns *login*, and `users.yaml` owns *privilege*. (Before roles, "who is an admin" was delegated entirely upstream — anyone the proxy authenticated — which is still the default when no roster exists.) The signed-in user is shown in the workroom strip on every management page. The public read-only site is *not* gated (its read handlers only render the workroom controls to an authenticated admin). Deploy note: bind indice to loopback and have the proxy reach it there, and ensure the proxy strips any client-supplied copy of the identity header.
+      - **Forward-auth** (`--auth-proxy-header <HEADER> --auth-proxy-secret <SECRET>`): for running as a service. indice sits behind an authenticating reverse proxy that performs the real login (SSO/OIDC/SAML) and injects the authenticated user in `<HEADER>` (e.g. `X-Forwarded-Email`). Management routes are wrapped in middleware that allows a request only if it carries a non-empty identity in that header **and** the shared `SECRET` in `X-Indice-Auth-Secret` (a static header the proxy adds — *not* the IdP). Requiring the secret is what makes trusting the identity header safe: a client that forges the identity header, or a request that skipped the proxy, lacks the secret and gets 403. indice stores no passwords and speaks to no IdP: the proxy owns *login*, and `users.yaml` owns *privilege*. The signed-in user is shown in the workroom strip on every management page. The public read-only site is *not* gated (its read handlers only render the workroom controls to an authenticated admin). Deploy note: bind indice to loopback and have the proxy reach it there, and ensure the proxy strips any client-supplied copy of the identity header.
       - **Why indice authenticates nobody, and what that costs.** Login is delegated so that one
         mechanism covers every identity system an operator might already run. A campus has
         Shibboleth and SAML, a company has Entra or Okta, a hobbyist has whatever their proxy
@@ -114,7 +118,7 @@ it still resolves.
         into this codebase, and it would not remove the header contract anyway, because SAML sites
         still need it. That leaves two authentication paths to maintain instead of one. Revisit it
         only if the extra container turns out to cost more than the duplicate path would.
-    - **Browsertrix import** (a source tab on the accession desk): browse endpoints (`GET /api/browsertrix/orgs · collections · items`) list what the configured credentials can see; `POST /api/browsertrix/import` streams the selected crawls into a collection via the shared job/SSE/reload machinery (`Source::Browsertrix` + the replay resolver). Credentials **and the target host** stay in the binary — a `BrowsertrixProvider` (the lib/bin boundary, like `SourceResolver`) builds authenticated clients from `BROWSERTRIX_*` / `BROWSERTRIX_HOST`; the host is *never* taken from the request, so a client can't redirect the server's token elsewhere. v1 streams (index-only); durable download is a follow-up.
+    - **Browsertrix import** (a source tab on the accession desk): browse endpoints (`GET /api/browsertrix/orgs · collections · items`) list what the configured credentials can see; `POST /api/browsertrix/import` streams the selected crawls into a collection via the shared job/SSE/reload machinery (`Source::Browsertrix` + the replay resolver). Credentials **and the target host** stay in the binary — a `BrowsertrixProvider` (the lib/bin boundary, like `SourceResolver`) builds authenticated clients from `BROWSERTRIX_*` / `BROWSERTRIX_HOST`; the host is *never* taken from the request, so a client can't redirect the server's token elsewhere. It downloads a durable copy by default; `download: false` streams the crawl, index-only.
     - **Archive-It import** (a source tab on the accession desk): the same shape as Browsertrix. Browse endpoints (`GET /api/archiveit/collections · crawls?collection=<id>`) list what the configured credentials can see, marking crawls already imported; `POST /api/archiveit/import` downloads the selected crawls' WARCs, builds one WACZ per crawl, and indexes them via the shared job/SSE/reload machinery — reusing `archiveit::import_crawls`, the same orchestrator the CLI drives. Credentials **and host** stay in the binary behind an `ArchiveItProvider` (`ARCHIVEIT_*` / `ARCHIVEIT_HOST`), never taken from the request. Both providers are bundled into a `server::Providers` value threaded through `serve`/`build_routers`, so a new import source adds a field rather than a parameter to every constructor.
 - `collection set` / `collection list`: create/update a collection's finding-aid metadata / list collections and their members. `collection set` writes the structured front-matter fields (`--creator`/`--dates`/`--rights`/`--subject`, plus `--description`/`--curator`), the narrative body (`--narrative[-file]`), and an optional `--thumbnail` to a committable `collections/<slug>/README.md` (+ `thumbnail.jpg`); a curator can also just hand-edit those files (see *Collection Management*). (WACZ→collection membership is set at index/import time via `index --collection`.)
 - `crawl set`: set curator-controlled crawl properties — `--image` pins a representative thumbnail (`collections/<slug>/crawls/<id>.jpg`), `--note[-file]` writes a committable Markdown note to `collections/<slug>/crawls/<id>.md`.
@@ -162,9 +166,9 @@ The replay listener, on its own origin (see *Replay Viewer*), serves only these:
 
 ## Threat Model
 
-Every security judgement indice has made rests on a premise about who is on the
-other end, and until this section existed nothing in the repo recorded which
-premise was in force. That omission has a measurable cost. An arbitrary local
+Every security judgement indice makes rests on a premise about who is on the
+other end, and this section records which premise is in force. Without it, the
+same code reads as right or wrong depending on who is assumed. An arbitrary local
 filesystem path in `POST /api/archives` is a *feature* for a staff member with a
 NAS mount and a server-side file read for a stranger. An error message carrying
 a path is *helpful* when the reader is the operator. "No `users.yaml` means every
@@ -293,7 +297,7 @@ mutates cannot be written without one and a forgotten gate is a compile error.
 
 - Every management route demands the privilege it should.
   `authz.rs::every_management_route_demands_the_right_privilege`
-- An anonymous caller gets 403 from all of them, which matters now that the
+- An anonymous caller gets 403 from all of them, which matters because the
   routes are always mounted. `manage.rs::anonymous_is_refused_from_every_management_route`
 - A display cookie renders chrome and authorizes nothing.
   `authz.rs::a_display_cookie_alone_cannot_write`
@@ -514,7 +518,7 @@ where hostile input would otherwise matter most, isolates every capture alike; s
 |---|---|---|
 | The proxy strips a client-supplied copy of the identity header | A forged identity still needs the secret, so nothing breaks; this is belt and braces | the shipped `Caddyfile` does both |
 | The shared secret stays secret | Anyone who has it is every user at once | operator |
-| ~~The operator meant the roster default~~ | Closed: a server now refuses to start without `users.yaml`, and a roster that goes malformed or missing keeps the last good one | `u9y6.2` |
+| ~~The operator meant the roster default~~ | Closed: a server refuses to start without `users.yaml`, and a roster that goes malformed or missing keeps the last good one | `u9y6.2` |
 | Writers are not hostile to the host | Closed. Adding by reference over HTTP takes a URL only, in both shapes, and on a server that URL must resolve to a public address (`--allow-internal-fetch` opts back in). The CLI still takes a path. The Browsertrix and Archive-It hosts stay unrestricted on purpose: they are operator configuration read from the environment, never request input | `u9y6.4` |
 | Writers are not hostile to the disk | Configurable: `uploads.max_mb` and `uploads.max_total_gb` bound one WACZ and `archive/` with `tmp/`. Unset is unlimited, so an operator taking curators they do not know must set them. Archive-wide, so one curator can still use everyone's share ([#232](https://github.com/edsu/indice/issues/232)). A failed ingest takes back the file it filed (`a_failed_ingest_removes_the_copy_it_filed`, `manage.rs::an_upload_that_fails_to_index_leaves_nothing_behind`) | `u9y6.3` |
 | Readers are not hostile to availability | Closed for one client, bounded for many. A query is capped at 2 KiB, index reads run on the blocking pool, quick routes time out at 30s, and a server caps quick requests in flight (256), each client's rate (a burst of 100, then 20/s), and open `/files` streams (64 per client, 512 in all). Many clients together are bounded by the global caps, not refused one by one, so a large enough crowd degrades the site to `503` for everyone | `u9y6.1` |
@@ -619,9 +623,9 @@ The `<details>` "Search tips" panel on the homepage and results page documents t
 
 ### Schema changes and migration
 
-Tantivy persists the schema inside the index directory (`index/full_text/meta.json`) and reuses it when the index is opened. Changing the schema — adding a searchable field (as `domain`, `year`, `type`, `month` did) or making fields *fast* for faceting — therefore makes an index built by an older binary *stale*. To avoid writing/querying against a mismatched schema, `SearchIndex::open` compares the stored schema to the current one and, if they differ, returns an error telling the user to run `indice reindex` rather than proceeding (which would otherwise panic on a missing field).
+Tantivy persists the schema inside the index directory (`index/full_text/meta.json`) and reuses it when the index is opened. Changing the schema — adding a searchable field or making fields *fast* for faceting — therefore makes an index built by an older binary *stale*. To avoid writing/querying against a mismatched schema, `SearchIndex::open` compares the stored schema to the current one and, if they differ, returns an error telling the user to run `indice reindex` rather than proceeding (which would otherwise panic on a missing field).
 
-`indice reindex` performs the migration: it reads `collections.json`, builds a fresh index (with the current schema) from every registered source (files and remote URLs), and swaps it in for the old one. The manifest and collection names are preserved. The rebuild is **atomic**: the new index is built into a sibling `index/full_text.new` and promoted with rename swaps only once it completes, so a crash/kill/disk-full mid-rebuild leaves the existing `index/full_text` untouched (a running `serve` keeps reading it until the swap), and a crash *between* the two swap renames is recovered on the next `reindex` from the parked `full_text.old`. The cost is transient: old + new coexist on disk (~2×) until the swap. A partial rebuild (some sources skipped, above) is still swapped in — usable and no worse than the old index — while the command exits non-zero.
+`indice reindex` performs the migration: it reads the manifest (`waczs.json`), builds a fresh index (with the current schema) from every registered source (files and remote URLs), and swaps it in for the old one. The manifest and collection names are preserved. The rebuild is **atomic**: the new index is built into a sibling `index/full_text.new` and promoted with rename swaps only once it completes, so a crash/kill/disk-full mid-rebuild leaves the existing `index/full_text` untouched (a running `serve` keeps reading it until the swap), and a crash *between* the two swap renames is recovered on the next `reindex` from the parked `full_text.old`. The cost is transient: old + new coexist on disk (~2×) until the swap. A partial rebuild (some sources skipped, above) is still swapped in — usable and no worse than the old index — while the command exits non-zero.
 
 ### Collection documents
 
@@ -643,7 +647,7 @@ The file types and what drives them:
 - **`fast`** — columnar values backing facets/sorting (`year`/`month`, `site`/`domain`/`media_type`/`lang`); small.
 - **`fieldnorm`**, **`del`** (deletes), **`meta`** (JSON bookkeeping) — minor.
 
-The dominant costs are attacked directly: zstd doc-store compression (`qw5.2`), capping stored `body` text with a snippet fallback (`qw5.3`), and dropping term positions on `headings`/`url_tokens` (`qw5.4`) — all applied on a fresh index or `reindex`. The stored-body cap is operator-configurable (`qw5.8`, see below), so a laptop can keep generous snippets while an institution dials it down. Query-time cost at scale was benchmarked (`qw5.5`, closed): faceted search is sub-linear (bounded by `CANDIDATE_CAP`) and stays under 100 ms at 1M docs; see the `scale_bench` example and the README *Scaling* section. Every such change should be chosen from an `indice stats` before/after, not intuition.
+The dominant costs are attacked directly: zstd doc-store compression (`qw5.2`), capping stored `body` text with a snippet fallback (`qw5.3`), and dropping term positions on `headings`/`url_tokens` (`qw5.4`) — all applied on a fresh index or `reindex`. The stored-body cap is operator-configurable (`qw5.8`, see below), so a laptop can keep generous snippets while an institution dials it down. Faceted search is sub-linear (bounded by `CANDIDATE_CAP`) and stays under 100 ms at 1M docs; see the `scale_bench` example and the [scale guide](https://indice.page/docs/guides/scale/). Every such change should be chosen from an `indice stats` before/after, not intuition.
 
 ### Distribution & object storage (future, not yet needed)
 
@@ -658,7 +662,7 @@ Related idea worth capturing (tracked as `rustyweb-object-storage-home`): the **
 
 ### Operator config (`<home>/config.yaml`)
 
-indice's first optional, hand-editable home-level config — committable alongside the archive, in the same YAML as the finding aids. It is deliberately forgiving: the file is optional, every field defaults, and unknown/missing keys are ignored, so it can grow (CSS override, theming, …) without breaking older or newer homes. `indice config` shows the resolved settings and the file path. It carries index tuning, the upload limits and the site text:
+An optional, hand-editable home-level config, committable alongside the archive, in the same YAML as the finding aids. It is deliberately forgiving: the file is optional, every field defaults, and unknown/missing keys are ignored, so it can grow (CSS override, theming, …) without breaking older or newer homes. `indice config` shows the resolved settings and the file path. It carries index tuning, the upload limits and the site text:
 
 ```yaml
 index:
@@ -743,7 +747,7 @@ Fields extracted:
 - `software` - crawler/packager software (also enriched from the WARC `warcinfo`)
 - `keywords` / `licenses` - Frictionless Data Package extension fields (WACZ spec-blessed),
   surfaced as crawl keywords and a license/rights signal
-- `warcinfo` `isPartOf` / `hostname` / `conformsTo` - previously parsed but dropped; now stored
+- `warcinfo` `isPartOf` / `hostname` / `conformsTo` - stored on the crawl record
 - Seed pages - first entries from the `pages` array (url, title, timestamp)
 - **Capture-quality histogram** - HTTP status codes tallied from the CDX at index time (every
   capture, including the bodyless 4xx/5xx that never become search documents), stored compactly
@@ -959,9 +963,7 @@ each WACZ member as a "crawl" (the `/crawl/{id}` detail page, the "Crawls" count
 collections). "WACZ" is kept only where the file/format is genuinely what's meant - the
 `index`/`reindex` CLI, `/files/{id}` byte-range serving, replay source, and fixity. The
 data model (`Wacz`, `waczs.json`, `wacz_by_id`) stays WACZ-named, since there it *is* the
-file; the rename is a presentation-layer relabel. (A WACZ is 1:1 with a crawl today; if the
-Browsertrix importer later distinguishes crawls from uploads, the label can follow the
-item's actual type.)
+file; the rename is a presentation-layer relabel.
 
 ### Provenance
 
@@ -987,8 +989,8 @@ the CLI's authoritative `apply_fields`). Sources: the **WACZ `datapackage.json`*
 `contributors`/`organization`→creator, `licenses`→rights) and the **Browsertrix API** on `import`
 (collection `description`→narrative, `caption`→abstract, `tags`→subjects, `dateEarliest`/
 `dateLatest`→dates, org name+site→creator; `access` is deliberately *not* mapped to rights, since
-replay visibility ≠ a reuse license). The model is the union target for Browsertrix and Archive-It
-(deferred) so both map cleanly.
+replay visibility ≠ a reuse license). The model is the union target for Browsertrix and Archive-It,
+so both map cleanly.
 
 **Technical/derived** provenance is extracted from the WACZ/WARC and shown in the crawl page's
 provenance panel plus a compact line on collection member listings. Sources used:
@@ -1035,7 +1037,7 @@ match set; the result total counts distinct URLs and is bounded by `CANDIDATE_CA
 measure different things, so a facet count is generally larger than the number of grouped
 results it yields.
 
-### Annotations as provenance (planned)
+### Annotations as provenance
 
 indice already treats provenance as part of the record and renders collections as finding
 aids; **page-level annotations** extend that from the collection down to the individual
@@ -1098,13 +1100,11 @@ and draw highlights with the CSS Custom Highlight API, and talks to the panel on
 be re-tested on RWP upgrades.
 
 **Search.** Each note is its own Tantivy document (`doc_type = "annotation"`, keyed by the
-annotation id in a new `annotation_id` field) whose body is the note text — so notes are
+annotation id in an `annotation_id` field) whose body is the note text — so notes are
 found by full-text search and rendered as a distinct "Note by …" result linking to the
 annotated page. Create/edit/delete upsert or drop that one document by id and reload the
 searcher, so search tracks notes live; `reindex` re-adds every collection's notes from its
-JSONL. The `annotation_id` field (and making `author` stored) is a schema addition, so an
-index built before this needs one `indice reindex` — `serve`/`index` fail with that exact
-instruction until it's run.
+JSONL.
 
 The governance questions Light & Hyry raise — who may comment, abuse, verification — are
 answered for v1 by authenticated authorship, edit-own-only, and flat (unthreaded) notes.
@@ -1118,17 +1118,8 @@ indice's finding aid plus crawl provenance already lean toward. Tracked by
 
 - **Authenticity**: verify `datapackage-digest.json` signatures (WACZ auth spec), surfaced
   alongside fixity. Tracked by `rustyweb-authenticity-671`.
-- **Page annotations**: public, per-capture curator notes (Web Annotation JSON-LD) — see
-  *Annotations as provenance* above. Tracked by `rustyweb-page-annotations-gnqf`.
-- **Search enrichment**: keywords/author, language-detection fallback, the `site:`
-  registrable-domain facet, HTTP `status:`, and `modified:` (Last-Modified year) have
-  shipped. Still open under `rustyweb-search-enrichment-6by`: outbound-link fields (deferred
-  over index size), plus a `crawler` facet.
-- **Browsertrix import**: pull WACZs from a Browsertrix org's public API into `<home>/archive`.
-  Tracked by `rustyweb-15z` (includes nested/multi-WACZ indexing).
-- **Archive-It import**: pull crawls from an Archive-It account (WARCs via WASAPI, built into
-  one WACZ per crawl) — CLI (`import archive-it`) and an accession-desk wizard. Tracked by
-  `rustyweb-kx53`.
+- **Search enrichment**: outbound-link fields, held back over index size
+  ([#312](https://github.com/edsu/indice/issues/312)), and a `crawler` facet.
 
 ### References
 
@@ -1263,7 +1254,7 @@ Input WACZ
   └── Open as ZIP
        ├── Read datapackage.json ──► WaczMetadata (title, description, crawl date, seed pages)
        │    └── Index as collection document in Tantivy
-       │    └── Write to collections.json
+       │    └── Write to waczs.json
        ├── Read the CDX ──► the records that can become a page, grouped by page
        ├── Stream pages/pages.jsonl + extraPages.jsonl once ──► which pages have
        │    rendered text there (URLs, first title, first timestamp; no text)
@@ -1477,7 +1468,7 @@ is a Webrecorder/Browsertrix **convention, not part of the WACZ spec**, so
 `wacz::nested_wacz_entries` detects it *structurally* — `.wacz` entries present
 and *no* `archive/` WARCs — rather than depending on the non-standard `profile`
 string (which also makes it work for multi-WACZs from other tools). `index_nested`
-(in `index.rs`) then extracts each inner `.wacz` to a temp file and indexes it
+(in `index::ingest::pages`) then extracts each inner `.wacz` to a temp file and indexes it
 through the ordinary per-WACZ path (CDX-guided or scan), **flattening** them into
 one manifest entry tagged with the outer crawl's id — its `page_count` /
 capture-range / provenance aggregate the inner crawls (approach A). Works for a
@@ -1552,21 +1543,17 @@ a free function for the common "just index this file" case.
 
 This is deliberate rather than cosmetic. The pipeline threads `&Ingest` through
 every phase, so **a new collaborator is one field and one setter**, reachable by
-the phase that needs it without any signature in between changing. Before it,
-the phases took 9 and 10 positional parameters and carried eight
-`#[allow(clippy::too_many_arguments)]`, and the cost was concrete: crawl custody
-(`Wacz.added_by`) could not be threaded to `record::upsert` without an eleventh
-parameter, so it was set out of band after ingest instead, and the
-before/after manifest snapshot that required produced two data-loss bugs. Values
-that vary per crawl rather than per run — notably the display-name override,
-which a reindex supplies per source — stay arguments.
+the phase that needs it without any signature in between changing. A per-run
+value is a field on `Ingest`, never a new positional parameter and never a write
+made out of band after the ingest: an out-of-band write needs a before/after
+manifest snapshot to find what the ingest added, and that snapshot races with
+other writers. Values that vary per crawl rather than per run (notably the
+display-name override, which a reindex supplies per source) stay arguments.
 
-`.actor()` is that claim cashed in: custody became a field, a setter and one
-expression in `record::upsert`, and the ~55 lines of snapshot machinery at the
-server were deleted. `archiveit::import_crawls` takes the configured `Ingest`
-rather than `home` + `progress` for the same reason — it is how the actor
-reaches the ingest at the bottom of that function without a ninth parameter,
-which is exactly the pressure that put custody out of band the first time.
+Crawl custody is the example: `.actor()` sets it, and `record::upsert` records it
+in one expression. `archiveit::import_crawls` takes the configured `Ingest`
+rather than `home` + `progress` for the same reason, so the actor reaches the
+ingest at the bottom of that function.
 
 ### Serializing the writers
 
@@ -1576,16 +1563,15 @@ own `INDEX_WRITER_LOCK` so only one `IndexWriter` can exist at a time, and that
 does cover two concurrent ingests — both open `index/full_text`, so the second
 fails immediately.
 
-It does **not** cover a rebuild, and that was the case where the loss was total.
-A rebuild builds into the sibling `index/full_text.new`, and Tantivy names its
-lock file relative to the index directory it was opened on, so a rebuild and an
-ingest took two different locks and neither saw the other. The rebuild then
-renamed `full_text` aside, promoted its own, and deleted the old one — taking a
-concurrently-indexed crawl's documents with it — and saved the manifest copy it
-had read before that crawl existed, erasing the entry too. Both halves, with no
-error on either side. Since there is no server rebuild endpoint, that is
-`indice reindex` against a running server, which is a workflow the
-server documents as supported.
+It does **not** cover a rebuild. A rebuild builds into the sibling
+`index/full_text.new`, and Tantivy names its lock file relative to the index
+directory it was opened on, so a rebuild and an ingest take two different locks
+and neither sees the other. Left to Tantivy's lock alone, the rebuild would
+rename `full_text` aside, promote its own and delete the old one, taking a
+concurrently indexed crawl's documents with it, with no error on either side.
+Since there is no server rebuild endpoint, the case is `indice reindex` against
+a running server, which is a supported workflow.
+`integration.rs::a_rebuild_and_an_ingest_do_not_destroy_each_other` pins it.
 
 So `index/lock.rs` takes an advisory `flock` on `<index_dir>/.index.lock` for
 the duration of either operation. Three properties are deliberate. It is
@@ -1605,13 +1591,7 @@ crate's one deliberate exception to the atomic-write rule.
 It is acquired **before the manifest is read**, not just before the index is
 touched. Otherwise a crawl could land between the read and the acquisition and
 be left out of the rebuild's `targets`, so the swap deletes its documents.
-
-That reason is worth stating precisely, because half of the original one has
-since gone away. It used to be that such a crawl was *also* erased from the
-manifest, because the rebuild saved the copy it had read at the start; the
-manifest tier below removed that half by re-reading inside a brief hold at the
-end. The document loss remains, and it is sufficient on its own — moving the
-acquisition after the read would reintroduce it.
+Moving the acquisition after the read would let that happen.
 
 Readers take nothing: they open the index read-only, Tantivy's `META_LOCK`
 already stops segment files being collected under a reloading reader, and a
@@ -1676,11 +1656,9 @@ already happened — so the lock has to span the read, which is what
 inside one hold.
 
 The rule that follows is **nobody may hold the manifest across a long
-operation**. An ingest used to open it before its loop and save after each
-crawl, and a rebuild used to open it at the start and save at the end — both
-the stale-read window above, with the whole operation in the middle, so a
-description saved during either was simply lost. Neither holds it now:
-`index_one` returns what it learned instead of writing it, and the caller
+operation**: holding it from the start of an ingest or rebuild to the end would
+open the stale-read window above for the whole operation, and a description
+saved meanwhile would be lost. Neither holds it: `index_one` returns what it learned instead of writing it, and the caller
 applies that under a brief hold. An ingest applies one crawl at a time. A
 rebuild collects and applies all of them in a single hold after the swap, which
 keeps its all-or-nothing behaviour: a rebuild that dies partway leaves the
@@ -1699,8 +1677,8 @@ stores**, and nothing can: there is no transaction spanning Tantivy and
 entry, so a crash, a power loss or a `SIGKILL` between those two leaves
 documents in the index that no manifest entry mentions.
 
-This is the same end state as the lost-update bug in #126, reached by hardware
-instead of by a race, which is exactly why no amount of locking helps. For a curator it presents as a haunting: the crawl's
+The end state is that of a lost update, reached by hardware instead of by a
+race, which is why no amount of locking helps. For a curator it presents as a haunting: the crawl's
 pages come back in search results, its crawl page 404s (rendering goes through
 the manifest), and it cannot be deleted through the UI either, because
 `delete_crawl` plans from the manifest entry that is not there.

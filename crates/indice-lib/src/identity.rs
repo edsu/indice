@@ -249,9 +249,9 @@ impl Principal {
         self
     }
 
-    /// The single trusted operator of a loopback instance. Always an
+    /// The single trusted operator of a workstation. Always an
     /// admin: there is no authentication to filter, and the startup guard
-    /// already refuses to run local mode anywhere but loopback. (Moderation is
+    /// already refuses to run a workstation anywhere but loopback. (Moderation is
     /// moot there — every note carries the same author key, so `owns` already
     /// covers all of them.)
     pub fn local_operator() -> Self {
