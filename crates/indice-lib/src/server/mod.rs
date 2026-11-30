@@ -909,9 +909,8 @@ fn build_routers(
     // may run for hours, and timing it out would blank the progress bar on a job
     // that is still running perfectly well. The browse endpoints call out to
     // Browsertrix and Archive-It, where the request is only as quick as someone
-    // else's service — a bound there belongs on the outbound client, which has
-    // none either (`rustyweb-stream-fetch-timeouts-v3su`), rather than on a
-    // curator's page.
+    // else's service — the bound there is the outbound client's, which has
+    // `http_range`'s timeouts, rather than one on a curator's page.
     //
     // All of these require a curator, so none is reachable by the anonymous
     // caller this ticket is about.

@@ -237,7 +237,8 @@ struct Window {
 ///
 /// It does log the addresses of clients it refuses, which is narrower than a
 /// request log that records every visitor's: an abuse signal, not a visitor
-/// record. See `rustyweb-open-web-hardening-u9y6.8` for the request log itself.
+/// record. The request log itself records no address (`outer_layers` in
+/// `server/mod.rs`).
 #[derive(Default)]
 struct Reporter {
     windows: HashMap<(Subject, Reason), Window>,

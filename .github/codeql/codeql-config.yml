@@ -18,7 +18,7 @@ threat-models: remote
 # verbatim by scripts/fetch-replay.sh. They are not our source, we don't patch
 # them, and analysing minified output is meaningless anyway (one "line" is
 # 55,000 characters). Left in, every upgrade re-mints the same handful of
-# alerts under fresh fingerprints — see bead rustyweb-triage-remaining-codeql-ggit.
+# alerts under fresh fingerprints.
 #
 # Scoped to the two vendored FILES on purpose, never the directory: our own
 # static/replay/annotations.js lives beside them and must keep being scanned —

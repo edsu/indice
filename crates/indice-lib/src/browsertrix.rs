@@ -14,8 +14,8 @@
 //! HTTP is abstracted behind the [`Transport`] trait (mirroring
 //! [`crate::http_range::RangeFetch`]) so the auth / pagination / JSON-parsing
 //! logic is unit-tested against canned responses, with no live server or
-//! mock-HTTP dependency. End-to-end coverage against a mock Browsertrix API is a
-//! later task (rustyweb-15z.7).
+//! mock-HTTP dependency. End-to-end coverage against a fake Browsertrix API is in
+//! `crates/indice-bin/tests/browsertrix_import.rs`.
 
 use std::io::Read;
 

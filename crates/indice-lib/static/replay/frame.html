@@ -58,8 +58,7 @@
       // member's CDX and resolves URLs across them itself. (ReplayWeb.page's
       // `embed=replay` full-app mode would add a Pages sidebar, but it loads its
       // own app shell and doesn't deep-link to a specific url/ts the way
-      // `replayonly` does — so it can't open a chosen page. Deferred with the
-      // pagesQueryUrl scale valve; see rustyweb-scale-footprint-qw5.10.)
+      // `replayonly` does — so it can't open a chosen page.)
       rp.setAttribute('embed', 'replayonly');
       // Absolute base so the SW resolves to /replay/sw.js regardless of the
       // page path.

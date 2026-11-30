@@ -2567,7 +2567,7 @@ fn run_search_url(url: &str, home: &std::path::Path) -> Result<()> {
 ///
 /// Each WACZ is downloaded via its presigned `replay.json` URL (a flat, single
 /// WACZ) rather than the combined per-item `/download` (which can be a nested
-/// multi-WACZ — see rustyweb-15z.8), so it indexes cleanly today. Downloading
+/// multi-WACZ), so each WACZ is one crawl. Downloading
 /// (rather than streaming in place) keeps replay durable: the presigned URLs
 /// expire in ~48 h, so they're an ingest artifact, not a replay source.
 /// Options for a Browsertrix import (from the `browsertrix` subcommand).
@@ -2606,7 +2606,7 @@ struct ImportOpts<'a> {
 ///
 /// Each WACZ is downloaded via its presigned `replay.json` URL (a flat, single
 /// WACZ) rather than the combined per-item `/download` (which can be a nested
-/// multi-WACZ — see rustyweb-15z.8), so it indexes cleanly today. Downloading
+/// multi-WACZ), so each WACZ is one crawl. Downloading
 /// (rather than streaming in place) keeps replay durable: the presigned URLs
 /// expire in ~48 h, so they're an ingest artifact, not a replay source.
 fn run_browsertrix(

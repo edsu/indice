@@ -1022,12 +1022,10 @@ mod tests {
 
     /// A partial import attributes exactly what landed.
     ///
-    /// Custody used to be stamped on afterwards from `ImportOutcome.crawls`,
-    /// which an error never returns — so a crawl committed before the failure
-    /// stayed unattributed, and only an admin could remove it. That was filed as
-    /// a known edge on rustyweb-manifest-provenance-sfu7. Recording custody
-    /// inside the ingest closes it: each crawl is attributed as it is indexed,
-    /// so there is nothing left to report after the fact.
+    /// Custody is recorded inside the ingest, as each crawl is indexed. Stamped
+    /// on afterwards from `ImportOutcome.crawls`, which an error never returns,
+    /// a crawl committed before the failure would stay unattributed, and only an
+    /// admin could remove it.
     #[test]
     fn a_partial_import_attributes_the_crawls_that_landed() {
         let warc_bytes = std::fs::read(fixture("simple.warc.gz")).unwrap();

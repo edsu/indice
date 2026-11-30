@@ -556,7 +556,7 @@ pub(super) fn replay_manifest(
             //     (already `sha256:…`) — use it, so streamed members keep
             //     distinct, real, verifiable hashes.
             //   - Otherwise (e.g. a plain remote URL): omit it; wabac then treats
-            //     the member as unverified. See rustyweb-streamed-wacz-fixity-zle5.
+            //     the member as unverified. Fixity for those is #306.
             let hash = if !w.sha256.is_empty() {
                 Some(format!("sha256:{}", w.sha256))
             } else {

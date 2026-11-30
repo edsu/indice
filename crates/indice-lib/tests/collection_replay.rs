@@ -154,13 +154,11 @@ async fn replay_json_metadata_has_no_pages_query_url() {
     let app = public_router(tmp.path());
     let (status, json) = get_json(app, &format!("/collection/{id}/replay.json")).await;
     assert_eq!(status, StatusCode::OK);
-    // The manifest intentionally omits pagesQueryUrl: wabac replays natively,
-    // loading each member's CDX and resolving URLs itself (reliable). The
-    // pagesQueryUrl scale valve is deferred until it can be made reliable
-    // (rustyweb-scale-footprint-qw5.10).
+    // pagesQueryUrl belongs at the manifest's top level, where wabac's
+    // loadFromJSON reads it. Under `metadata` wabac would ignore it.
     assert!(
         json["metadata"].get("pagesQueryUrl").is_none(),
-        "pagesQueryUrl should be omitted, got {:?}",
+        "pagesQueryUrl should not be under metadata, got {:?}",
         json["metadata"]["pagesQueryUrl"]
     );
 }

@@ -35,7 +35,7 @@
 //! `waczs.json` or a finding aid adds no documents, so a rebuild's output is
 //! not stale with respect to it, and making a curator wait hours to save a
 //! description would be the wrong trade. Those writes get their own, always
-//! brief, hold (see bead `rustyweb-durable-writes-f4h5`).
+//! brief, hold.
 //!
 //! Readers take nothing. A reader opens the index read-only, Tantivy's
 //! `META_LOCK` already stops segment files being collected from under a
@@ -332,8 +332,7 @@ pub(crate) fn held_by_this_thread(home: &Path, scope: Scope) -> bool {
 /// dirty finding aid). On a large archive a request-path writer blocks for the
 /// whole of it, past the ten-second budget it gets on the index lock, with no
 /// 503. Acceptable while rebuilds are rare and archives are the size they are;
-/// a bounded variant for the request path is on
-/// `rustyweb-durable-writes-f4h5` if that stops being true.
+/// if that stops being true, the request path needs a bounded variant.
 pub(crate) fn lock_manifest(home: &Path, what: &str) -> Result<IndexLock> {
     match acquire(
         home,

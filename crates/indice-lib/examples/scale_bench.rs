@@ -1,5 +1,4 @@
-//! Query-latency-at-scale benchmark for the size/scale model (rustyweb-kx53's
-//! sibling `qw5.5`). Builds a synthetic index of N pages, compacts it, then times
+//! Query-latency-at-scale benchmark for the size/scale model. Builds a synthetic index of N pages, compacts it, then times
 //! the hot query paths — faceted search, the global facet overview, and the
 //! collection page listing — reporting p50/p95 so we can see how latency grows
 //! with the corpus and spot any cliffs.

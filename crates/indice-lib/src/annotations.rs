@@ -1,6 +1,5 @@
 //! Page-level annotations — a public, committable provenance layer over the
-//! archive (see DESIGN.md, "Annotations as provenance"; bead
-//! `rustyweb-page-annotations-gnqf`).
+//! archive (see DESIGN.md, "Annotations as provenance").
 //!
 //! Each annotation is a [W3C Web Annotation] attached to a *specific capture*
 //! (a page URL + its capture timestamp), either whole-page or anchored to a

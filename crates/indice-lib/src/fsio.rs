@@ -98,8 +98,7 @@ pub(crate) fn ensure_within(home: &Path, path: &Path) -> Result<()> {
 /// crawl, and `waczs.json` grows with the archive, so a few-thousand-crawl
 /// ingest re-syncs a multi-megabyte file each time. On a spinning or networked
 /// home that is measurable. It is a symptom of the manifest being one JSON
-/// document rather than an appendable log, tracked under the scale work
-/// (`rustyweb-scale-footprint-qw5`), not of the sync itself.
+/// document rather than an appendable log, not of the sync itself.
 pub(crate) fn write_atomic(home: &Path, path: &Path, contents: &[u8]) -> Result<()> {
     // First, and before creating anything: the target has to be inside the home.
     ensure_within(home, path)?;

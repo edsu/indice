@@ -15,6 +15,7 @@ authoritative summary; this page gives the detail.
 | [`reindex`](#indice-reindex) | Rebuild the search index from what's already indexed |
 | [`optimize`](#indice-optimize) | Compact the search index without re-fetching sources |
 | [`verify`](#indice-verify) | Re-hash indexed WACZs to check fixity |
+| [`reconcile`](#indice-reconcile) | Check that the search index and the manifest list the same crawls |
 | [`stats`](#indice-stats) | Report the index's on-disk footprint |
 | [`config`](#indice-config) | Show the resolved operator configuration |
 | [`health`](#indice-health) | Probe a running server's `/health` |

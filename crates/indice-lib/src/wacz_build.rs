@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn build_post_warc_has_no_post_keying_yet() {
         // post.warc.gz has a POST to /api. Until POST fuzzy-match keying lands
-        // (rustyweb-wacz-build-post-keying) we emit a plain CDX line for it.
+        // (#316) we emit a plain CDX line for it.
         let lines = cdxj_lines(&fixture("post.warc.gz"), "post.warc.gz").unwrap();
         assert!(!lines.is_empty());
         assert!(
