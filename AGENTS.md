@@ -75,10 +75,10 @@ written up publicly with the test that pins it.
 ### Beads (older issues)
 
 Older work lives in **beads** (`br`, at `~/.local/bin/br`), the maintainer's
-local tracker. `.beads/` is gitignored, so it is not in the repo. Identifiers
-like `rustyweb-63jk` in code comments and DESIGN.md refer to it; ask Ed if you
-need one looked up. An item that someone outside the project needs to read
-moves to a GitHub issue, and whatever cites it links the issue instead.
+local tracker. `.beads/` is gitignored, so it is not in the repo, and its ids
+(`rustyweb-…`) are not cited anywhere in it. An item that someone outside the
+project needs to read moves to a GitHub issue. DESIGN.md cites tests, not
+issues; a code comment may link a GitHub issue for work still to do.
 
 ## Code review checklist
 

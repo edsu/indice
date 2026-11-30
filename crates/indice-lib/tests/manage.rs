@@ -1390,8 +1390,7 @@ async fn a_workstations_note_is_named_under_localhost() {
 /// the job runs on a blocking thread, and a 4.7 MB fixture is used so the job
 /// is long enough to overlap. So it never fails when the code is right, and it
 /// fails often — not always — when it is wrong. Several rounds make that
-/// likelier. Forcing the overlap properly needs the library-level lock, which
-/// is `rustyweb-durable-writes-f4h5`.
+/// likelier.
 #[tokio::test]
 async fn a_finding_aid_save_cannot_erase_a_concurrent_ingest() {
     for round in 0..3 {
@@ -1943,7 +1942,7 @@ fn upload_body(collection: &str, file: &[u8]) -> (String, Vec<u8>) {
 /// has all arrived, then closes rather than read the rest. ureq writes the whole
 /// body before it reads anything, so it met that refusal as a broken pipe and
 /// never saw the status, which on Linux, where the reset comes sooner, failed
-/// these tests now and then (`rustyweb-6a1b`).
+/// these tests now and then.
 async fn post_upload(
     base: &str,
     content_type: String,

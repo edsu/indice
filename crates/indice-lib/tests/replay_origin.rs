@@ -348,7 +348,7 @@ async fn the_app_origin_serves_nothing_that_replays() {
         "/replay/viewer.html",
     ] {
         // 404, or on a server the forward-auth guard's 403 for a path the app
-        // does not have (rustyweb-n887); either way, not served.
+        // does not have (#284); either way, not served.
         let (status, body) = get(&app, path).await;
         assert!(
             !status.is_success() && !body.contains("ui.js") && !body.contains("replay-web-page"),

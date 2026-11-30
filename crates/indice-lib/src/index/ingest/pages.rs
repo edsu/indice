@@ -800,7 +800,7 @@ struct Run<'a> {
 /// takes up to 225 times its size to read (a 3.3 MB one peaked
 /// at 750 MB, a 12 MB one at 1 GB). At 16 MiB, four workers could each be
 /// extracting a PDF just under it, and PDFs that size took up to 1.2 GB each,
-/// more than a 4 GB server could hold (rustyweb-63jk). At 2 MiB the parallel
+/// more than a 4 GB server could hold. At 2 MiB the parallel
 /// workers hold a few hundred MB between them, and only the largest few
 /// percent of records, all PDFs in a crawl of mostly PDFs, wait their turn.
 const SMALL_RECORD: u64 = 2 * 1024 * 1024;
@@ -1486,8 +1486,7 @@ mod tests {
 
     /// A record of a few MiB is read alone, not just one near the extract limit: PDFs
     /// just under 16 MiB took up to 1.2 GB each to extract, and four workers
-    /// could be reading them at once, more than a 4 GB server holds
-    /// (rustyweb-63jk). The guard
+    /// could be reading them at once, more than a 4 GB server holds. The guard
     /// is kept after the fetch, so it covers the record's extraction too.
     #[test]
     fn a_multi_megabyte_record_is_read_alone() {

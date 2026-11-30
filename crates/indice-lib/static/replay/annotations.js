@@ -280,7 +280,7 @@
     row.append(save, cancel);
     // Notes are stored in the clear and shown publicly (public read, gated
     // write); say so at the point of authoring so a "note" isn't mistaken for a
-    // private one. See rustyweb-annotation-public-warning-yrxe.
+    // private one.
     const pub = document.createElement("p");
     pub.className = "anno-public-note";
     pub.textContent = t("anno-public");

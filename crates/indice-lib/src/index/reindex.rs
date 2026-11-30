@@ -441,8 +441,7 @@ mod tests {
     #[test]
     fn reindex_does_not_skip_browsertrix_sources_at_the_guard() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        // Regression for rustyweb-reindex-skips-browsertrix-nk69. The reindex
-        // "skip missing local file" guard used `!source.is_url()`, which is true
+        // The reindex "skip missing local file" guard used `!source.is_url()`, which is true
         // for a Browsertrix source (only Url counts as a url); `resolve()` returns
         // None for it, so it was skipped as "missing local WACZ" *before*
         // index_one ran — silently dropping every Browsertrix member on each
