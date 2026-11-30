@@ -62,7 +62,7 @@ focused test alongside the code it covers.
 
 ## Issue tracking
 
-**New work goes in GitHub Issues**, where anyone looking at the project can
+**Work is tracked in GitHub Issues**, where anyone looking at the project can
 read and follow it. An epic is a parent issue with native sub-issues, one per
 piece of work that lands as its own PR, so `Closes #N` in the PR closes it.
 Label security work `security`.
@@ -72,13 +72,8 @@ could use against a running instance (app.indice.page included) goes in a
 private GitHub security advisory until the fix is merged; after that it can be
 written up publicly with the test that pins it.
 
-### Beads (older issues)
-
-Older work lives in **beads** (`br`, at `~/.local/bin/br`), the maintainer's
-local tracker. `.beads/` is gitignored, so it is not in the repo, and its ids
-(`rustyweb-…`) are not cited anywhere in it. An item that someone outside the
-project needs to read moves to a GitHub issue. DESIGN.md cites tests, not
-issues; a code comment may link a GitHub issue for work still to do.
+DESIGN.md cites tests, not issues. A code comment may link a GitHub issue for
+work still to do.
 
 ## Code review checklist
 
