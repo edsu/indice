@@ -132,9 +132,14 @@ impl Source {
     pub fn describe(&self, l10n: &crate::i18n::L10n) -> String {
         use crate::i18n::FluentArg::Str;
         match self {
+            // The name alone: the page is public, and a path (absolute for a
+            // WACZ kept outside the home) would show the server's layout.
             Source::File(p) => l10n.tr_args(
                 "source-describe-file",
-                &[("path", Str(&p.to_string_lossy()))],
+                &[(
+                    "path",
+                    Str(&p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()),
+                )],
             ),
             Source::Url(u) => l10n.tr_args("source-describe-url", &[("url", Str(u))]),
             Source::Browsertrix { host, resource, .. } => l10n.tr_args(
@@ -1741,7 +1746,13 @@ mod tests {
         );
         assert_eq!(
             Source::parse("archive/c/a.wacz").describe(&en),
-            "Stored in this archive: archive/c/a.wacz"
+            "Stored in this archive: a.wacz"
+        );
+        // Shown on a public page: a path, above all an absolute one, would
+        // tell a stranger how the server's disk is laid out.
+        assert_eq!(
+            Source::parse("/srv/wacz/b.wacz").describe(&en),
+            "Stored in this archive: b.wacz"
         );
     }
     use tempfile::TempDir;

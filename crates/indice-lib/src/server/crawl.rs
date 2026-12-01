@@ -24,170 +24,44 @@ pub(super) async fn crawl_page(
         Ok(m) => m,
         Err(e) => return error_response(&l10n, e).into_response(),
     };
-    let Some(c) = manifest.wacz_by_id(&id) else {
+    // Everything the page shows comes from the record `/api/crawls/{id}`
+    // serves, so the two agree; the page adds formatting and translation.
+    let (Some(c), Some(record)) = (
+        manifest.wacz_by_id(&id),
+        super::catalog::crawl(&state, &manifest, &id),
+    ) else {
         return not_found(&l10n, "error-crawl-not-found");
+    };
+    // Drop the origin: the page links within its own site.
+    let local = |url: &str| {
+        url.strip_prefix(state.origin.as_str())
+            .unwrap_or(url)
+            .to_string()
     };
 
     let display_name = c.display_name_in(&l10n);
-    // Breadcrumb for the containing collection (name + id).
-    let col = manifest.collection_by_id(&c.collection);
-    let crumb = col.map(|col| (col.id.to_string(), col.name.clone()));
+    let crumb = record
+        .collection
+        .as_ref()
+        .map(|col| (col.id.clone(), col.name.clone()));
 
-    // Each seed page replays at its own address; the Replay button opens the
-    // first one.
-    let scope = ReplayScope::Crawl(&c.id);
-    let pages: Vec<views::PageItem> = c
+    // Each seed page replays at its own address; one that cannot form a
+    // replay link has nothing to open, so the list leaves it out.
+    let pages: Vec<views::PageItem> = record
         .seed_pages
         .iter()
         .filter_map(|p| {
             Some(views::PageItem {
-                href: replay_href(scope, &p.ts, &p.url)?,
+                href: local(p.replay_url.as_deref()?),
                 title: p.title.clone().unwrap_or_else(|| p.url.clone()),
                 url: p.url.clone(),
             })
         })
         .collect();
-    let replay = pages.first().map(|p| p.href.clone());
 
     let chrome = chrome(&state, &headers);
     let l10n = &chrome.l10n;
-    // Provenance panel: how this crawl was produced. Only rows with data show.
-    let mut provenance = Vec::new();
-    if let Some(bt) = &c.browsertrix {
-        // Attribution for content pulled in via `indice import browsertrix`.
-        let host = bt
-            .host
-            .trim_start_matches("https://")
-            .trim_start_matches("http://");
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-source"),
-            format!("Browsertrix ({host})"),
-        ));
-        if let Some(rating) = bt.review_status {
-            provenance.push(views::MetaRow::new(
-                &l10n.tr("meta-review"),
-                review_label(l10n, rating),
-            ));
-        }
-        if !bt.item_id.is_empty() {
-            provenance.push(views::MetaRow::mono(
-                &l10n.tr("meta-browsertrix-item"),
-                bt.item_id.clone(),
-            ));
-        }
-    }
-    if let Some(ait) = &c.archive_it {
-        // Attribution for content pulled in via `indice import archive-it`.
-        let host = ait
-            .host
-            .trim_start_matches("https://")
-            .trim_start_matches("http://");
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-source"),
-            format!("Archive-It ({host})"),
-        ));
-        if !ait.collection_title.is_empty() {
-            provenance.push(views::MetaRow::new(
-                &l10n.tr("meta-collection"),
-                ait.collection_title.clone(),
-            ));
-        }
-        if ait.crawl_id != 0 {
-            provenance.push(views::MetaRow::mono(
-                &l10n.tr("meta-crawl"),
-                ait.crawl_id.to_string(),
-            ));
-        }
-        if ait.warc_count != 0 {
-            provenance.push(views::MetaRow::new(
-                &l10n.tr("meta-warc-files"),
-                ait.warc_count.to_string(),
-            ));
-        }
-    }
-    if !c.software.is_empty() {
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-software"),
-            c.software.join(", "),
-        ));
-    }
-    if let Some(op) = &c.operator {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-operator"), op.clone()));
-    }
-    if let Some(ua) = &c.user_agent {
-        provenance.push(views::MetaRow::mono(
-            &l10n.tr("meta-user-agent"),
-            ua.clone(),
-        ));
-    }
-    if let Some(rb) = &c.robots {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-robots"), rb.clone()));
-    }
-    if let Some(h) = &c.hostname {
-        provenance.push(views::MetaRow::mono(&l10n.tr("meta-crawl-host"), h.clone()));
-    }
-    if let Some(p) = &c.is_part_of {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-part-of"), p.clone()));
-    }
-    if let Some(ct) = &c.conforms_to {
-        provenance.push(views::MetaRow::mono(
-            &l10n.tr("meta-conforms-to"),
-            ct.clone(),
-        ));
-    }
-    if !c.keywords.is_empty() {
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-keywords"),
-            c.keywords.join(", "),
-        ));
-    }
-    if !c.licenses.is_empty() {
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-license"),
-            c.licenses.join(", "),
-        ));
-    }
-    if let Some(n) = c.nested_waczs {
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-multi-wacz"),
-            l10n.tr_args(
-                "meta-multi-wacz-value",
-                &[
-                    (
-                        "count",
-                        FluentArg::Num(i64::try_from(n).unwrap_or(i64::MAX)),
-                    ),
-                    ("shown", FluentArg::Str(&l10n.number(n))),
-                ],
-            ),
-        ));
-    }
-    if let Some(n) = c.page_count {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-pages"), l10n.number(n)));
-    }
-    if let Some(q) = capture_quality(l10n, &c.status_counts) {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-capture-quality"), q));
-    }
-    if let Some(range) = capture_range(l10n, c) {
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-capture-dates"), range));
-    }
-    if let Some(m) = &c.modified {
-        provenance.push(views::MetaRow::new(
-            &l10n.tr("meta-wacz-modified"),
-            day_in_words(l10n, m),
-        ));
-    }
-    // Custody. This page is public, so resolve the stored SubjectId to a
-    // display name through the roster rather than printing the identity.
-    if let Some(subject) = &c.added_by {
-        let name = state
-            .users
-            .current()
-            .resolve(subject.clone())
-            .display_name()
-            .to_string();
-        provenance.push(views::MetaRow::new(&l10n.tr("meta-added-by"), name));
-    }
+    let provenance = provenance_rows(l10n, &record);
 
     // Match the handler's rule exactly: an admin may remove any crawl, a
     // curator only one they accessioned.
@@ -202,23 +76,26 @@ pub(super) async fn crawl_page(
     let page = views::CrawlPage {
         id: id.clone(),
         crumb,
-        original_name: (display_name != c.name).then(|| c.name.clone()),
+        original_name: (display_name != record.name).then(|| record.name.clone()),
         name: display_name,
-        description: c.description.clone(),
-        note: crate::collections::read_crawl_note(&state.home, &c.collection, &id)
-            .map(|n| crate::markdown::render(&n)),
-        thumb: thumb_href(&state.home, &state.index_dir, &c.collection, &id),
-        replay_href: replay,
-        // Fetched from a remote host at replay time, not stored in <home>/archive.
-        remote: c.source.is_remote(),
+        description: record.description.clone(),
+        note: record.note.as_deref().map(crate::markdown::render),
+        thumb: record.thumbnail_url.as_deref().map(local),
+        replay_href: record.replay_url.as_deref().map(local),
+        remote: record.remote,
         provenance,
+        status_counts: record.status_counts.iter().map(|(k, v)| (*k, *v)).collect(),
         source: c.source.describe(l10n),
-        size: l10n.size(c.file_size),
-        sha_short: c.sha256.get(..16).unwrap_or(&c.sha256).to_string(),
-        sha_full: c.sha256.clone(),
-        crawled: c.crawl_date.as_deref().map(|d| day_in_words(l10n, d)),
-        indexed: day_in_words(l10n, &c.date_indexed),
-        present: c.is_present(&state.home),
+        size: l10n.size(record.size_bytes),
+        sha_short: record
+            .sha256
+            .get(..16)
+            .unwrap_or(&record.sha256)
+            .to_string(),
+        sha_full: record.sha256.clone(),
+        crawled: record.crawled.as_deref().map(|d| day_in_words(l10n, d)),
+        indexed: day_in_words(l10n, &record.indexed),
+        present: record.present,
         facets: scoped_facet_sections(l10n, &crawl_overview.facets, &format!("crawl:{id}")),
         pages,
         can_delete,
@@ -226,6 +103,136 @@ pub(super) async fn crawl_page(
     };
 
     views::crawl(&page).into_response()
+}
+
+/// The provenance panel: how the crawl was produced. Only rows with data show.
+fn provenance_rows(l10n: &L10n, record: &super::catalog::CrawlRecord) -> Vec<views::MetaRow> {
+    let p = &record.provenance;
+    let mut rows = Vec::new();
+    if let Some(bt) = &p.browsertrix {
+        // Attribution for content pulled in via `indice import browsertrix`.
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-source"),
+            format!("Browsertrix ({})", bt.host),
+        ));
+        if let Some(rating) = bt.review_rating {
+            rows.push(views::MetaRow::new(
+                &l10n.tr("meta-review"),
+                review_label(l10n, rating),
+            ));
+        }
+        if let Some(item) = &bt.item_id {
+            rows.push(views::MetaRow::mono(
+                &l10n.tr("meta-browsertrix-item"),
+                item.clone(),
+            ));
+        }
+    }
+    if let Some(ait) = &p.archive_it {
+        // Attribution for content pulled in via `indice import archive-it`.
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-source"),
+            format!("Archive-It ({})", ait.host),
+        ));
+        if let Some(title) = &ait.collection_title {
+            rows.push(views::MetaRow::new(
+                &l10n.tr("meta-collection"),
+                title.clone(),
+            ));
+        }
+        if let Some(crawl) = ait.crawl_id {
+            rows.push(views::MetaRow::mono(
+                &l10n.tr("meta-crawl"),
+                crawl.to_string(),
+            ));
+        }
+        if let Some(n) = ait.warc_count {
+            rows.push(views::MetaRow::new(
+                &l10n.tr("meta-warc-files"),
+                n.to_string(),
+            ));
+        }
+    }
+    if !p.software.is_empty() {
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-software"),
+            p.software.join(", "),
+        ));
+    }
+    if let Some(op) = &p.operator {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-operator"), op.clone()));
+    }
+    if let Some(ua) = &p.user_agent {
+        rows.push(views::MetaRow::mono(
+            &l10n.tr("meta-user-agent"),
+            ua.clone(),
+        ));
+    }
+    if let Some(rb) = &p.robots {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-robots"), rb.clone()));
+    }
+    if let Some(h) = &p.hostname {
+        rows.push(views::MetaRow::mono(&l10n.tr("meta-crawl-host"), h.clone()));
+    }
+    if let Some(part) = &p.is_part_of {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-part-of"), part.clone()));
+    }
+    if let Some(ct) = &p.conforms_to {
+        rows.push(views::MetaRow::mono(
+            &l10n.tr("meta-conforms-to"),
+            ct.clone(),
+        ));
+    }
+    if !p.keywords.is_empty() {
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-keywords"),
+            p.keywords.join(", "),
+        ));
+    }
+    if !p.licenses.is_empty() {
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-license"),
+            p.licenses.join(", "),
+        ));
+    }
+    if let Some(n) = p.nested_waczs {
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-multi-wacz"),
+            l10n.tr_args(
+                "meta-multi-wacz-value",
+                &[
+                    (
+                        "count",
+                        FluentArg::Num(i64::try_from(n).unwrap_or(i64::MAX)),
+                    ),
+                    ("shown", FluentArg::Str(&l10n.number(n))),
+                ],
+            ),
+        ));
+    }
+    if let Some(n) = p.page_count {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-pages"), l10n.number(n)));
+    }
+    if let Some(q) = capture_quality(l10n, &record.status_counts) {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-capture-quality"), q));
+    }
+    if let Some(range) = date_span(
+        l10n,
+        record.capture_start.as_deref(),
+        record.capture_end.as_deref(),
+    ) {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-capture-dates"), range));
+    }
+    if let Some(m) = &p.wacz_modified {
+        rows.push(views::MetaRow::new(
+            &l10n.tr("meta-wacz-modified"),
+            day_in_words(l10n, m),
+        ));
+    }
+    if let Some(name) = &record.added_by {
+        rows.push(views::MetaRow::new(&l10n.tr("meta-added-by"), name.clone()));
+    }
+    rows
 }
 
 /// `GET /crawl/{id}/replay.json`: a wabac multi-WACZ manifest of every WACZ

@@ -80,6 +80,14 @@ fn edit_crawl(home: &Path, id: &str, edit: impl FnOnce(&mut indice_lib::collecti
     manifest.save().unwrap();
 }
 
+/// Point crawl `id` at the fixture itself: a file outside the home, whose
+/// stored path is absolute, as a WACZ kept where it was found is.
+fn stored_outside_the_home(home: &Path, id: &str) {
+    edit_crawl(home, id, |w| {
+        w.source = indice_lib::collections::Source::File(fixture("a.wacz"))
+    });
+}
+
 async fn get(app: axum::Router, uri: &str) -> (StatusCode, HeaderMap, String) {
     let resp = app
         .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -193,6 +201,11 @@ async fn a_local_crawl_shows_its_file_name_never_its_path() {
     let (_, json, body) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
     assert_eq!(json["source"]["kind"], "file");
     assert_eq!(json["source"]["file"], "a.wacz");
+    assert!(!body.contains("archive/"), "{body}");
+
+    stored_outside_the_home(tmp.path(), &id);
+    let (_, json, body) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(json["source"]["file"], "a.wacz");
     assert!(!body.contains(FIXTURES), "{body}");
 }
 
@@ -276,4 +289,80 @@ async fn a_workstation_does_not_let_other_sites_read_a_crawl() {
         .as_str()
         .unwrap()
         .starts_with("http://localhost"));
+}
+
+/// The `<details>` element on `html` that lists every status code.
+fn status_table(html: &str) -> &str {
+    let start = html
+        .find("<details class=\"status-codes\"")
+        .expect("a status-code table");
+    let end = start + html[start..].find("</details>").unwrap();
+    &html[start..end]
+}
+
+#[tokio::test]
+async fn the_crawl_page_and_its_json_agree() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.added_by = SubjectId::parse("curator@x.edu")
+    });
+    let (_, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    let (status, _, html) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in [
+        &json["name"],
+        &json["sha256"],
+        &json["source"]["file"],
+        &json["added_by"],
+    ] {
+        let v = field.as_str().unwrap();
+        assert!(html.contains(v), "the page lacks {v}");
+    }
+    let table = status_table(&html);
+    for code in json["status_counts"].as_object().unwrap().keys() {
+        assert!(
+            table.contains(&format!(">{code}<")),
+            "status table lacks {code}"
+        );
+    }
+    for p in json["seed_pages"].as_array().unwrap() {
+        let shown = p["title"].as_str().unwrap_or(p["url"].as_str().unwrap());
+        assert!(html.contains(shown), "the page lacks seed page {shown}");
+    }
+}
+
+#[tokio::test]
+async fn the_crawl_page_shows_a_file_name_never_a_path() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (_, _, html) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert!(html.contains("a.wacz"));
+    assert!(!html.contains("archive/"), "the page shows the stored path");
+
+    stored_outside_the_home(tmp.path(), &id);
+    let (_, _, html) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert!(html.contains("a.wacz"));
+    assert!(!html.contains(FIXTURES), "the page shows the server path");
+}
+
+#[tokio::test]
+async fn the_crawl_page_lists_every_status_code() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let codes = [403u16, 404, 410, 500, 503, 504];
+    edit_crawl(tmp.path(), &id, |w| {
+        w.status_counts = [(200u16, 100u64)]
+            .into_iter()
+            .chain(codes.iter().map(|&c| (c, 2)))
+            .collect()
+    });
+    let (_, _, html) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    let table = status_table(&html);
+    for code in codes {
+        assert!(
+            table.contains(&format!(">{code}<")),
+            "status table lacks {code}"
+        );
+    }
 }

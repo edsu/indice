@@ -506,11 +506,6 @@ pub(super) fn date_span(l10n: &L10n, start: Option<&str>, end: Option<&str>) -> 
     }
 }
 
-/// When a crawl's captures were made, or `None` when none were recorded.
-pub(super) fn capture_range(l10n: &L10n, c: &Wacz) -> Option<String> {
-    date_span(l10n, c.capture_start.as_deref(), c.capture_end.as_deref())
-}
-
 /// A compact "capture quality" summary of an HTTP status histogram: total
 /// captures, the share that succeeded (2xx/3xx), and the notable failing codes.
 /// The derived DACS Appraisal signal — surfaces the 404/403/504 "absences" that

@@ -35,6 +35,8 @@ pub struct CrawlPage {
     /// source) rather than stored in `<home>/archive`.
     pub remote: bool,
     pub provenance: Vec<MetaRow>,
+    /// Every status code the crawl recorded and its count, by code.
+    pub status_counts: Vec<(u16, u64)>,
     pub source: String,
     pub size: String,
     pub sha_short: String,
@@ -82,6 +84,7 @@ pub fn crawl(p: &CrawlPage) -> Markup {
         @if !p.provenance.is_empty() {
             h2 { (t("crawl-provenance")) }
             (meta_table(&p.provenance))
+            (status_codes(&p.status_counts, l10n))
         }
 
         h2 { (t("crawl-file")) }

@@ -501,6 +501,25 @@ fn meta_table(rows: &[MetaRow]) -> Markup {
     }
 }
 
+/// Every HTTP status code a crawl (or a collection's crawls) recorded, with
+/// its count, collapsed under the capture-quality summary, which names only
+/// the commonest failures. Nothing when there are no counts.
+fn status_codes(counts: &[(u16, u64)], l10n: &L10n) -> Markup {
+    html! {
+        @if !counts.is_empty() {
+            details.status-codes {
+                summary { (l10n.tr("meta-status-codes")) }
+                table.meta {
+                    tr { th { (l10n.tr("status-code-header")) } th { (l10n.tr("status-count-header")) } }
+                    @for (code, n) in counts {
+                        tr { td.mono { (code) } td { (l10n.number(*n)) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Where a crawl's WACZ lives, in words: stored in this archive's own
 /// folder, or streamed from a remote host at replay time.
 fn source_badge(remote: bool, l10n: &L10n) -> Markup {
