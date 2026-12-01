@@ -615,13 +615,6 @@ pub(super) fn collection_software(members: &[&Wacz]) -> Vec<String> {
     out
 }
 
-/// The capture date range spanning a collection's member WACZs.
-pub(super) fn members_capture_range(l10n: &L10n, members: &[&Wacz]) -> Option<String> {
-    let start = members.iter().filter_map(|w| w.capture_start.clone()).min();
-    let end = members.iter().filter_map(|w| w.capture_end.clone()).max();
-    date_span(l10n, start.as_deref(), end.as_deref())
-}
-
 /// A one-sentence provenance summary for a collection's list of crawls: "38
 /// pages, by Browsertrix-Crawler 1.4.2." The list shows each crawl's date
 /// above it, so the sentence leaves it out. `None` when nothing is known. The
@@ -672,6 +665,15 @@ pub(super) fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// A `catalog` record's absolute `url` as the path a page links to: the pages link
+/// within their own site, and the records carry the origin for a client that
+/// is elsewhere.
+pub(super) fn on_site(state: &AppState, url: &str) -> String {
+    url.strip_prefix(state.origin.as_str())
+        .unwrap_or(url)
+        .to_string()
 }
 
 pub(super) fn url_encode(s: &str) -> String {

@@ -33,12 +33,7 @@ pub(super) async fn collection_page(
     let Some(record) = super::catalog::collection(&state, &manifest, &id) else {
         return not_found(&l10n, "error-collection-not-found");
     };
-    // Drop the origin: the page links within its own site.
-    let local = |url: &str| {
-        url.strip_prefix(state.origin.as_str())
-            .unwrap_or(url)
-            .to_string()
-    };
+    let local = |url: &str| on_site(&state, url);
     let chrome = chrome(&state, &headers);
     let l10n = &chrome.l10n;
 

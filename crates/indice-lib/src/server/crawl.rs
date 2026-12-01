@@ -32,12 +32,7 @@ pub(super) async fn crawl_page(
     ) else {
         return not_found(&l10n, "error-crawl-not-found");
     };
-    // Drop the origin: the page links within its own site.
-    let local = |url: &str| {
-        url.strip_prefix(state.origin.as_str())
-            .unwrap_or(url)
-            .to_string()
-    };
+    let local = |url: &str| on_site(&state, url);
 
     let display_name = c.display_name_in(&l10n);
     let crumb = record

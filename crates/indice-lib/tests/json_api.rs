@@ -498,3 +498,48 @@ async fn the_collection_page_and_its_json_agree() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_collections_list_matches_the_homepage() {
+    let (tmp, coll) = home_with_collection();
+    let (status, json, _) = get_json(public_router(tmp.path()), "/api/collections").await;
+    assert_eq!(status, StatusCode::OK);
+    let list = json["collections"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    let c = &list[0];
+    assert_eq!(c["id"], coll.as_str());
+    assert_eq!(c["crawl_count"], 2);
+    assert_eq!(c["has_local"], true);
+    assert_eq!(c["has_remote"], false);
+    assert_eq!(
+        c["api_url"],
+        format!("http://indice.test/api/collections/{coll}")
+    );
+    assert!(is_iso(&c["capture_start"]) && is_iso(&c["capture_end"]));
+    assert!(!has_null(&json), "{json}");
+    let (_, headers, html) = get(public_router(tmp.path()), "/").await;
+    assert!(html.contains(c["name"].as_str().unwrap()));
+    assert!(html.contains(&format!("/collection/{coll}")));
+    let (_, headers_api, _) = get(public_router(tmp.path()), "/api/collections").await;
+    assert_eq!(headers_api["access-control-allow-origin"], "*");
+    assert!(headers.get("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn listing_collections_does_not_open_the_create_route() {
+    let (tmp, _) = home_with_collection();
+    let resp = public_router(tmp.path())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/collections")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("name=Sneaky"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let (status, _, _) = get(public_router(tmp.path()), "/api/collections").await;
+    assert_eq!(status, StatusCode::OK);
+}

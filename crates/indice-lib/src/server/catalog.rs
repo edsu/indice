@@ -247,6 +247,86 @@ pub(super) struct CrawlSummary {
     pub thumbnail_url: Option<String>,
 }
 
+/// A collection in the list, as its homepage card shows it.
+#[derive(Serialize)]
+pub(super) struct CollectionSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub crawl_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_end: Option<String>,
+    /// Whether any crawl is stored in this archive, and whether any is fetched
+    /// from a remote host: both for a mixed collection.
+    pub has_local: bool,
+    pub has_remote: bool,
+    pub url: String,
+    pub api_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+}
+
+/// Every collection, in the homepage's order.
+pub(super) fn collections(state: &AppState, manifest: &Manifest) -> Vec<CollectionSummary> {
+    let origin = &state.origin;
+    manifest
+        .collections
+        .iter()
+        .map(|c| {
+            let members: Vec<&Wacz> = manifest.members_of(&c.id).collect();
+            let (capture_start, capture_end) = capture_span(&members);
+            let refs = collection_ref(state, c.id.as_ref(), &c.name);
+            CollectionSummary {
+                id: refs.id,
+                name: refs.name,
+                description: c.description.clone(),
+                crawl_count: members.len(),
+                capture_start,
+                capture_end,
+                has_local: members.iter().any(|w| !w.source.is_remote()),
+                has_remote: members.iter().any(|w| w.source.is_remote()),
+                url: refs.url,
+                api_url: refs.api_url,
+                replay_url: collection_replay_href(&c.id, collection_default_page(&members))
+                    .map(|h| format!("{origin}{h}")),
+                thumbnail_url: collection_thumbnail(state, c, &members)
+                    .map(|h| format!("{origin}{h}")),
+            }
+        })
+        .collect()
+}
+
+/// The earliest and latest captures across `members`, in ISO 8601.
+fn capture_span(members: &[&Wacz]) -> (Option<String>, Option<String>) {
+    (
+        members
+            .iter()
+            .filter_map(|w| w.capture_start.as_deref())
+            .min()
+            .map(ts_to_iso),
+        members
+            .iter()
+            .filter_map(|w| w.capture_end.as_deref())
+            .max()
+            .map(ts_to_iso),
+    )
+}
+
+/// A collection's representative image: the one a curator set, else the
+/// first member crawl's.
+fn collection_thumbnail(state: &AppState, c: &Collection, members: &[&Wacz]) -> Option<String> {
+    collection_thumb_href(&state.home, &c.id).or_else(|| {
+        members
+            .iter()
+            .find_map(|w| thumb_href(&state.home, &state.index_dir, &w.collection, &w.id))
+    })
+}
+
 /// The collection `id`, matched exactly, or `None` when there is no such
 /// collection.
 pub(super) fn collection(
@@ -261,6 +341,7 @@ pub(super) fn collection(
     // A crawl with no recorded date sorts last.
     newest_first.sort_by(|a, b| b.capture_start.cmp(&a.capture_start));
     let refs = collection_ref(state, c.id.as_ref(), &c.name);
+    let (capture_start, capture_end) = capture_span(&members);
     Some(CollectionRecord {
         id: refs.id,
         name: refs.name,
@@ -276,16 +357,8 @@ pub(super) fn collection(
         crawl_count: members.len(),
         total_size_bytes: members.iter().map(|w| w.file_size).sum(),
         software: collection_software(&members),
-        capture_start: members
-            .iter()
-            .filter_map(|w| w.capture_start.as_deref())
-            .min()
-            .map(ts_to_iso),
-        capture_end: members
-            .iter()
-            .filter_map(|w| w.capture_end.as_deref())
-            .max()
-            .map(ts_to_iso),
+        capture_start,
+        capture_end,
         status_counts: merged_status_counts(&members),
         created: c.created.clone(),
         created_by: c.created_by.as_ref().map(|s| custody_name(state, s)),
@@ -301,7 +374,7 @@ pub(super) fn collection(
         api_url: refs.api_url,
         replay_url: collection_replay_href(&c.id, collection_default_page(&members))
             .map(|h| format!("{origin}{h}")),
-        thumbnail_url: collection_thumb_href(&state.home, &c.id).map(|h| format!("{origin}{h}")),
+        thumbnail_url: collection_thumbnail(state, c, &members).map(|h| format!("{origin}{h}")),
     })
 }
 

@@ -825,6 +825,9 @@ fn build_routers(
         .route("/thumb/{id}", get(thumb_handler))
         .route("/collection-thumb/{id}", get(collection_thumb_handler))
         .route("/api/search", get(search_api))
+        // The guarded POST to the same path, which creates a collection, is
+        // in the management block below, as for /api/annotations.
+        .route("/api/collections", get(collections_api))
         .route("/api/collections/{id}", get(collection_api))
         .route("/api/crawls/{id}", get(crawl_api))
         // Public read of page annotations (display is public; writes are gated below).

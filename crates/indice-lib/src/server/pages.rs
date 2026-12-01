@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use serde::Deserialize;
 
-use crate::collections::{Manifest, Wacz};
+use crate::collections::Manifest;
 use crate::views;
 
 use super::*;
@@ -32,31 +32,24 @@ pub(super) async fn homepage(
     };
 
     let chrome = chrome(&state, &headers);
-    let cards: Vec<views::CollectionCard> = manifest
-        .collections
-        .iter()
-        .map(|c| {
-            let members: Vec<&Wacz> = manifest.members_of(&c.id).collect();
-            views::CollectionCard {
-                id: c.id.to_string(),
-                name: c.name.clone(),
-                count: members.len(),
-                description: c.description.clone(),
-                replay_href: collection_replay_href(&c.id, collection_default_page(&members)),
-                // Capture date range (temporal span is meaningful at the
-                // collection level; per-tool software lives on the WACZ page).
-                date_range: members_capture_range(&chrome.l10n, &members),
-                // Representative image: a curator-set collection thumbnail if
-                // present, else the first member crawl that has one.
-                thumb: collection_thumb_href(&state.home, &c.id).or_else(|| {
-                    members.iter().find_map(|w| {
-                        thumb_href(&state.home, &state.index_dir, &w.collection, &w.id)
-                    })
-                }),
-                // Which source kinds the members span — both true = mixed.
-                has_local: members.iter().any(|w| !w.source.is_remote()),
-                has_remote: members.iter().any(|w| w.source.is_remote()),
-            }
+    // From the record `/api/collections` serves, so the cards and the JSON
+    // agree.
+    let cards: Vec<views::CollectionCard> = super::catalog::collections(&state, &manifest)
+        .into_iter()
+        .map(|c| views::CollectionCard {
+            date_range: date_span(
+                &chrome.l10n,
+                c.capture_start.as_deref(),
+                c.capture_end.as_deref(),
+            ),
+            replay_href: c.replay_url.as_deref().map(|u| on_site(&state, u)),
+            thumb: c.thumbnail_url.as_deref().map(|u| on_site(&state, u)),
+            id: c.id,
+            name: c.name,
+            count: c.crawl_count,
+            description: c.description,
+            has_local: c.has_local,
+            has_remote: c.has_remote,
         })
         .collect();
 
