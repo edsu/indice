@@ -84,6 +84,15 @@ pub(super) async fn crawl_api(
     with_public_cors(&state, resp)
 }
 
+/// `GET /api/`: the instance, and the URLs of the other routes.
+pub(super) async fn instance_api(State(state): State<Arc<AppState>>) -> Response {
+    let resp = match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        Ok(manifest) => Json(super::catalog::instance(&state, &manifest)).into_response(),
+    };
+    with_public_cors(&state, resp)
+}
+
 /// `GET /api/collections`: every collection, as the homepage's cards show
 /// them. The guarded `POST` to the same path creates one.
 pub(super) async fn collections_api(State(state): State<Arc<AppState>>) -> Response {

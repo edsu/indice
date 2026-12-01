@@ -247,6 +247,45 @@ pub(super) struct CrawlSummary {
     pub thumbnail_url: Option<String>,
 }
 
+/// The instance: what it is and where its other routes are.
+#[derive(Serialize)]
+pub(super) struct InstanceRecord {
+    /// The configured `site.name`, else indice's own.
+    pub name: String,
+    pub indice_version: &'static str,
+    /// Bumped when a field is removed or renamed; adding one is not.
+    pub api_version: u32,
+    pub collection_count: usize,
+    pub crawl_count: usize,
+    /// What this instance serves beyond these records.
+    pub capabilities: Vec<&'static str>,
+    pub base_url: String,
+    pub endpoints: Endpoints,
+}
+
+#[derive(Serialize)]
+pub(super) struct Endpoints {
+    pub collections: String,
+    pub search: String,
+}
+
+pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord {
+    let origin = &state.origin;
+    InstanceRecord {
+        name: state.site.name.clone(),
+        indice_version: env!("CARGO_PKG_VERSION"),
+        api_version: 1,
+        collection_count: manifest.collections.len(),
+        crawl_count: manifest.waczs.len(),
+        capabilities: vec!["search"],
+        base_url: origin.clone(),
+        endpoints: Endpoints {
+            collections: format!("{origin}/api/collections"),
+            search: format!("{origin}/api/search"),
+        },
+    }
+}
+
 /// A collection in the list, as its homepage card shows it.
 #[derive(Serialize)]
 pub(super) struct CollectionSummary {

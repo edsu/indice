@@ -824,6 +824,8 @@ fn build_routers(
         .route("/collection/{id}/{*page}", get(replay_page))
         .route("/thumb/{id}", get(thumb_handler))
         .route("/collection-thumb/{id}", get(collection_thumb_handler))
+        .route("/api", get(instance_api))
+        .route("/api/", get(instance_api))
         .route("/api/search", get(search_api))
         // The guarded POST to the same path, which creates a collection, is
         // in the management block below, as for /api/annotations.

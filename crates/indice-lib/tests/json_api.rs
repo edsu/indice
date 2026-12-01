@@ -543,3 +543,27 @@ async fn listing_collections_does_not_open_the_create_route() {
     let (status, _, _) = get(public_router(tmp.path()), "/api/collections").await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn the_instance_describes_itself() {
+    let (tmp, _) = home_with_collection();
+    for uri in ["/api/", "/api"] {
+        let (status, json, _) = get_json(public_router(tmp.path()), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(json["name"], "indice");
+        assert_eq!(json["api_version"], 1);
+        assert_eq!(json["capabilities"], serde_json::json!(["search"]));
+        assert_eq!(json["indice_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["collection_count"], 1);
+        assert_eq!(json["crawl_count"], 2);
+        assert_eq!(json["base_url"], "http://indice.test");
+        assert_eq!(
+            json["endpoints"]["collections"],
+            "http://indice.test/api/collections"
+        );
+        assert_eq!(json["endpoints"]["search"], "http://indice.test/api/search");
+        assert!(!has_null(&json), "{json}");
+    }
+    let (_, headers, _) = get(public_router(tmp.path()), "/api/").await;
+    assert_eq!(headers["access-control-allow-origin"], "*");
+}
