@@ -1,0 +1,301 @@
+//! The read model: what the instance, its collections and its crawls show a
+//! visitor, as plain records.
+//!
+//! The JSON API serializes these records, and the crawl, collection and home
+//! pages are built from the same ones, adding only formatting and
+//! translation. A fact reaches the page and the JSON through one function
+//! here or reaches neither, so the two cannot drift apart, and nothing a page
+//! hides can appear in the JSON: custody is a display name, never the stored
+//! `SubjectId`, and a local file is its name, never its place on the disk.
+//!
+//! Values are raw: sizes in bytes, timestamps in ISO 8601, a crawl note in its
+//! Markdown source. A field with no value is left out rather than `null`.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::collections::{Manifest, Source, Wacz};
+use crate::identity::SubjectId;
+
+use super::*;
+
+/// One crawl, as its page shows it.
+#[derive(Serialize)]
+pub(super) struct CrawlRecord {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The crawl note, as Markdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// `None` when the crawl's collection is missing from the manifest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<CollectionRef>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seed_pages: Vec<SeedPageRecord>,
+    pub provenance: Provenance,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub status_counts: BTreeMap<u16, u64>,
+    pub source: SourceRecord,
+    pub size_bytes: u64,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crawled: Option<String>,
+    pub indexed: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_end: Option<String>,
+    /// Whether the WACZ can be read now: a local file that is on disk, or a
+    /// remote one.
+    pub present: bool,
+    /// Fetched from a remote host at replay time, not stored in the home.
+    pub remote: bool,
+    /// Who accessioned the crawl, by display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
+    pub url: String,
+    pub api_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+}
+
+/// The collection a record belongs to.
+#[derive(Serialize)]
+pub(super) struct CollectionRef {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub api_url: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct SeedPageRecord {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub timestamp: String,
+    /// `None` for a URL that cannot form a replay link; the page still lists
+    /// it, unlinked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_url: Option<String>,
+}
+
+/// How the crawl was produced, as the page's provenance panel lists it.
+#[derive(Serialize)]
+pub(super) struct Provenance {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub software: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub robots: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_part_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conforms_to: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub licenses: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested_waczs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wacz_modified: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browsertrix: Option<BrowsertrixProvenance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_it: Option<ArchiveItProvenance>,
+}
+
+/// A crawl imported from Browsertrix: the host without its scheme, and the
+/// archived item, as the page shows them. The org and the resource hash stay
+/// out.
+#[derive(Serialize)]
+pub(super) struct BrowsertrixProvenance {
+    pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_rating: Option<u8>,
+}
+
+/// A crawl built from an Archive-It crawl. The page hides a zero or empty
+/// value, so the record leaves it out.
+#[derive(Serialize)]
+pub(super) struct ArchiveItProvenance {
+    pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crawl_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warc_count: Option<u64>,
+}
+
+/// Where the WACZ lives, reduced to what a visitor may see.
+#[derive(Serialize)]
+pub(super) struct SourceRecord {
+    /// `file`, `url`, `browsertrix` or `browsertrix-public`.
+    pub kind: &'static str,
+    /// A local file's name, or a Browsertrix resource's: never a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// A Browsertrix host, without its scheme.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// The crawl `id`, matched exactly, or `None` when there is no such crawl.
+pub(super) fn crawl(state: &AppState, manifest: &Manifest, id: &str) -> Option<CrawlRecord> {
+    let c = manifest.wacz_by_id(id)?;
+    let origin = &state.origin;
+    let collection = manifest
+        .collection_by_id(&c.collection)
+        .map(|col| collection_ref(state, col.id.as_ref(), &col.name));
+    let scope = ReplayScope::Crawl(&c.id);
+    let seed_pages: Vec<SeedPageRecord> = c
+        .seed_pages
+        .iter()
+        .map(|p| SeedPageRecord {
+            url: p.url.clone(),
+            title: p.title.clone(),
+            timestamp: ts_to_iso(&p.ts),
+            replay_url: replay_href(scope, &p.ts, &p.url).map(|h| format!("{origin}{h}")),
+        })
+        .collect();
+    // The Replay button opens the first seed page that can be replayed.
+    let replay_url = seed_pages.iter().find_map(|p| p.replay_url.clone());
+    Some(CrawlRecord {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        description: c.description.clone(),
+        note: crate::collections::read_crawl_note(&state.home, &c.collection, &c.id),
+        collection,
+        seed_pages,
+        provenance: provenance(c),
+        status_counts: c.status_counts.clone(),
+        source: source_record(&c.source),
+        size_bytes: c.file_size,
+        sha256: c.sha256.clone(),
+        crawled: c.crawl_date.clone(),
+        indexed: c.date_indexed.clone(),
+        capture_start: c.capture_start.as_deref().map(ts_to_iso),
+        capture_end: c.capture_end.as_deref().map(ts_to_iso),
+        present: c.is_present(&state.home),
+        remote: c.source.is_remote(),
+        added_by: c.added_by.as_ref().map(|s| custody_name(state, s)),
+        url: format!("{origin}/crawl/{}", url_encode(&c.id)),
+        api_url: format!("{origin}/api/crawls/{}", url_encode(&c.id)),
+        replay_url,
+        thumbnail_url: thumb_href(&state.home, &state.index_dir, &c.collection, &c.id)
+            .map(|h| format!("{origin}{h}")),
+    })
+}
+
+/// The name custody is shown by. Every page is public, so a stored
+/// `SubjectId` is resolved through the roster rather than printed; a subject
+/// the roster no longer lists still gets the roster's name for a stranger.
+pub(super) fn custody_name(state: &AppState, subject: &SubjectId) -> String {
+    state
+        .users
+        .current()
+        .resolve(subject.clone())
+        .display_name()
+        .to_string()
+}
+
+fn collection_ref(state: &AppState, id: &str, name: &str) -> CollectionRef {
+    let origin = &state.origin;
+    CollectionRef {
+        id: id.to_string(),
+        name: name.to_string(),
+        url: format!("{origin}/collection/{}", url_encode(id)),
+        api_url: format!("{origin}/api/collections/{}", url_encode(id)),
+    }
+}
+
+fn provenance(c: &Wacz) -> Provenance {
+    Provenance {
+        software: c.software.clone(),
+        operator: c.operator.clone(),
+        user_agent: c.user_agent.clone(),
+        robots: c.robots.clone(),
+        hostname: c.hostname.clone(),
+        is_part_of: c.is_part_of.clone(),
+        conforms_to: c.conforms_to.clone(),
+        keywords: c.keywords.clone(),
+        licenses: c.licenses.clone(),
+        page_count: c.page_count,
+        nested_waczs: c.nested_waczs,
+        wacz_modified: c.modified.clone(),
+        browsertrix: c.browsertrix.as_ref().map(|bt| BrowsertrixProvenance {
+            host: without_scheme(&bt.host).to_string(),
+            item_id: non_empty(&bt.item_id),
+            review_rating: bt.review_status,
+        }),
+        archive_it: c.archive_it.as_ref().map(|ait| ArchiveItProvenance {
+            host: without_scheme(&ait.host).to_string(),
+            collection_title: non_empty(&ait.collection_title),
+            crawl_id: (ait.crawl_id != 0).then_some(ait.crawl_id),
+            warc_count: (ait.warc_count != 0).then_some(ait.warc_count),
+        }),
+    }
+}
+
+fn source_record(source: &Source) -> SourceRecord {
+    match source {
+        // A path outside the home is absolute, and would tell a stranger how
+        // the server's disk is laid out.
+        Source::File(p) => SourceRecord {
+            kind: "file",
+            file: Some(
+                p.file_name()
+                    .unwrap_or(p.as_os_str())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            url: None,
+            host: None,
+        },
+        Source::Url(u) => SourceRecord {
+            kind: "url",
+            file: None,
+            url: Some(u.clone()),
+            host: None,
+        },
+        Source::Browsertrix { host, resource, .. } => SourceRecord {
+            kind: "browsertrix",
+            file: Some(resource.clone()),
+            url: None,
+            host: Some(without_scheme(host).to_string()),
+        },
+        Source::BrowsertrixPublic { host, resource, .. } => SourceRecord {
+            kind: "browsertrix-public",
+            file: Some(resource.clone()),
+            url: None,
+            host: Some(without_scheme(host).to_string()),
+        },
+    }
+}
+
+fn without_scheme(host: &str) -> &str {
+    host.trim_start_matches("https://")
+        .trim_start_matches("http://")
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}

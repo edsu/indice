@@ -1,0 +1,279 @@
+//! Integration tests for the read-only JSON API: `/api/`, `/api/collections`,
+//! `/api/collections/{id}` and `/api/crawls/{id}`.
+//!
+//! Each record holds what its HTML page shows and nothing more, so these
+//! tests check the shapes, and that nothing the page hides (a curator's login,
+//! a file's place on the server's disk) reaches the JSON.
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use indice_lib::collections::Manifest;
+use indice_lib::identity::SubjectId;
+use std::path::Path;
+use tower::ServiceExt; // for `oneshot`
+
+/// A router rendering the **anonymous** view of a server, as
+/// `tests/collection_replay.rs` builds it. The roster names one curator.
+fn public_router(home: &Path) -> axum::Router {
+    let roster = home.join("users.yaml");
+    if !roster.exists() {
+        std::fs::write(
+            &roster,
+            "users:\n  - id: curator@x.edu\n    role: curator\n    name: Carol Curator\n",
+        )
+        .unwrap();
+    }
+    let mut config = indice_lib::server::ServerConfig::new(indice_lib::server::Access::proxy(
+        "X-Forwarded-Email",
+        "test-secret-not-sent",
+    ));
+    config.set_site_url("http://indice.test").unwrap();
+    indice_lib::server::router(home, config).unwrap()
+}
+
+/// A workstation's router: no forward auth, so no cross-site reads.
+fn workstation_router(home: &Path) -> axum::Router {
+    let config = indice_lib::server::ServerConfig::new(
+        indice_lib::server::Access::local("127.0.0.1:8080".parse().unwrap()).unwrap(),
+    );
+    indice_lib::server::router(home, config).unwrap()
+}
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    Path::new(FIXTURES).join(name)
+}
+
+/// Index two local fixture WACZs into one collection and return `(home, id)`.
+fn home_with_collection() -> (tempfile::TempDir, String) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let coll = "Test Collection";
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, coll).unwrap();
+    indice_lib::index::index_path(
+        &fixture("github-bitcoin-mining.wacz"),
+        tmp.path(),
+        None,
+        coll,
+    )
+    .unwrap();
+    (tmp, indice_lib::collections::slugify(coll))
+}
+
+/// The id of the crawl indexed from `a.wacz`.
+fn a_wacz_id(home: &Path) -> String {
+    let manifest = Manifest::open(&home.join("index")).unwrap();
+    manifest
+        .waczs
+        .iter()
+        .find(|w| w.source.location().ends_with("a.wacz"))
+        .expect("a.wacz indexed")
+        .id
+        .clone()
+}
+
+/// Change the crawl `id` in the manifest and save it.
+fn edit_crawl(home: &Path, id: &str, edit: impl FnOnce(&mut indice_lib::collections::Wacz)) {
+    let mut manifest = Manifest::open(&home.join("index")).unwrap();
+    let w = manifest.waczs.iter_mut().find(|w| w.id == id).unwrap();
+    edit(w);
+    manifest.save().unwrap();
+}
+
+async fn get(app: axum::Router, uri: &str) -> (StatusCode, HeaderMap, String) {
+    let resp = app
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}
+
+async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Value, String) {
+    let (status, _, body) = get(app, uri).await;
+    let json = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+    (status, json, body)
+}
+
+fn is_iso(v: &serde_json::Value) -> bool {
+    v.as_str().is_some_and(|s| {
+        let b = s.as_bytes();
+        s.len() >= 11
+            && b[..4].iter().all(u8::is_ascii_digit)
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && b[10] == b'T'
+    })
+}
+
+fn has_null(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => true,
+        serde_json::Value::Array(a) => a.iter().any(has_null),
+        serde_json::Value::Object(o) => o.values().any(has_null),
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn a_crawl_answers_with_its_record() {
+    let (tmp, coll) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (status, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["id"], id.as_str());
+    assert_eq!(json["url"], format!("http://indice.test/crawl/{id}"));
+    assert_eq!(
+        json["api_url"],
+        format!("http://indice.test/api/crawls/{id}")
+    );
+    assert_eq!(json["collection"]["id"], coll.as_str());
+    assert_eq!(
+        json["collection"]["api_url"],
+        format!("http://indice.test/api/collections/{coll}")
+    );
+    assert!(is_iso(&json["indexed"]), "indexed: {}", json["indexed"]);
+    assert!(json["size_bytes"].is_u64());
+    assert_eq!(json["sha256"].as_str().unwrap().len(), 64);
+    let seeds = json["seed_pages"].as_array().expect("seed pages");
+    assert!(!seeds.is_empty());
+    for p in seeds {
+        assert!(p["timestamp"].as_str().unwrap().ends_with('Z'), "{p}");
+        assert!(p["replay_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://indice.test/crawl/"));
+    }
+    assert!(
+        json["status_counts"]["200"].is_u64(),
+        "{}",
+        json["status_counts"]
+    );
+}
+
+#[tokio::test]
+async fn a_crawl_names_who_added_it_never_their_identity() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.added_by = SubjectId::parse("curator@x.edu")
+    });
+    let (_, json, body) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(json["added_by"], "Carol Curator");
+    assert!(!body.contains("curator@x.edu"), "{body}");
+    assert!(!body.contains("mailto:"), "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_curator_is_still_not_shown_by_identity() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.added_by = SubjectId::parse("gone@x.edu")
+    });
+    let (status, json, body) =
+        get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json["added_by"].is_string());
+    assert!(!body.contains("gone@x.edu"), "{body}");
+}
+
+#[tokio::test]
+async fn a_local_crawl_shows_its_file_name_never_its_path() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (_, json, body) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(json["source"]["kind"], "file");
+    assert_eq!(json["source"]["file"], "a.wacz");
+    assert!(!body.contains(FIXTURES), "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_crawl_is_a_json_404() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    for uri in [
+        "/api/crawls/nope".to_string(),
+        format!("/api/crawls/{}", &id[..4]),
+        format!("/api/crawls/{}", id.to_uppercase()),
+    ] {
+        let (status, json, body) = get_json(public_router(tmp.path()), &uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(json["error"].is_string(), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_crawl_outside_any_collection_still_answers() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.collection = indice_lib::collections::CollectionId::parse("no-such-collection").unwrap()
+    });
+    let (status, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json.get("collection").is_none(), "{json}");
+}
+
+#[tokio::test]
+async fn a_seed_page_that_cannot_replay_is_still_listed() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.seed_pages.push(indice_lib::collections::SeedPage {
+            url: "not a url".to_string(),
+            title: Some("Unreplayable".to_string()),
+            ts: "20240101000000".to_string(),
+        })
+    });
+    let (status, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let seed = json["seed_pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["url"] == "not a url")
+        .expect("the unreplayable seed is listed");
+    assert_eq!(seed["timestamp"], "2024-01-01T00:00:00Z");
+    assert!(seed.get("replay_url").is_none(), "{seed}");
+}
+
+#[tokio::test]
+async fn absent_fields_are_omitted_not_null() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (_, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert!(json.is_object());
+    assert!(!has_null(&json), "{json}");
+}
+
+#[tokio::test]
+async fn a_server_lets_any_site_read_a_crawl() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (_, headers, _) = get(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(headers["access-control-allow-origin"], "*");
+}
+
+#[tokio::test]
+async fn a_workstation_does_not_let_other_sites_read_a_crawl() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let (status, headers, body) =
+        get(workstation_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(headers.get("access-control-allow-origin").is_none());
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("http://localhost"));
+}

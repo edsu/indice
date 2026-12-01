@@ -1,5 +1,6 @@
-//! The JSON APIs: full-text search, and the page-annotations read/write
-//! endpoints.
+//! The JSON APIs: full-text search, the read-only records of the instance,
+//! its collections and its crawls (built in `catalog`), and the
+//! page-annotations read/write endpoints.
 
 use std::sync::Arc;
 
@@ -66,6 +67,55 @@ pub(super) async fn search_api(
         }
         Err(e) => error_response(&L10n::default(), e),
     }
+}
+
+/// `GET /api/crawls/{id}`: the crawl's public record, as its page shows it.
+pub(super) async fn crawl_api(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let resp = match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        Ok(manifest) => match super::catalog::crawl(&state, &manifest, &id) {
+            Some(record) => Json(record).into_response(),
+            None => api_not_found("crawl not found"),
+        },
+    };
+    with_public_cors(&state, resp)
+}
+
+/// A `404` for the read-only API. English and untranslated, like the rest of
+/// the API, so a client can match on it.
+pub(super) fn api_not_found(message: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": message })),
+    )
+        .into_response()
+}
+
+/// A `500` for the read-only API. As [`error_response`], the cause goes to the
+/// log under the request's id and the answer quotes only the id, since the
+/// cause can name the server's directories.
+pub(super) fn api_failure(e: anyhow::Error) -> Response {
+    tracing::error!("{e:#}");
+    let mut body = serde_json::json!({ "error": "internal error" });
+    if let Some(id) = request_id() {
+        body["reference"] = id.into();
+    }
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
+/// Let any site read `resp` on a server (`AppState::public_cors`). The records
+/// hold only what the public pages show.
+pub(super) fn with_public_cors(state: &AppState, mut resp: Response) -> Response {
+    if let Some(origin) = state.public_cors() {
+        resp.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            axum::http::HeaderValue::from_static(origin),
+        );
+    }
+    resp
 }
 
 /// A `TextQuoteSelector` on the wire (used in both requests and responses).

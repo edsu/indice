@@ -299,19 +299,25 @@ pub(super) async fn assign_request_id(
     REQUEST_ID.scope(id, next.run(req)).await
 }
 
+/// The id of the request being served, for an answer to quote; `None`
+/// outside a request.
+pub(super) fn request_id() -> Option<String> {
+    REQUEST_ID.try_with(|id| id.to_string()).ok()
+}
+
 /// `message`, with the request's reference when there is one, as a sentence.
 /// The reference is an id to quote, not words, so only the frame around it is
 /// translated.
 pub(super) fn with_reference(l10n: &L10n, message: &str) -> String {
-    match REQUEST_ID.try_with(|id| *id) {
-        Ok(id) => l10n.tr_args(
+    match request_id() {
+        Some(id) => l10n.tr_args(
             "error-reference",
             &[
                 ("message", FluentArg::Str(message)),
-                ("id", FluentArg::Str(&id.to_string())),
+                ("id", FluentArg::Str(&id)),
             ],
         ),
-        Err(_) => l10n.tr_args(
+        None => l10n.tr_args(
             "error-no-reference",
             &[("message", FluentArg::Str(message))],
         ),
