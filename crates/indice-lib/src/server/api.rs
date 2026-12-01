@@ -84,6 +84,22 @@ pub(super) async fn crawl_api(
     with_public_cors(&state, resp)
 }
 
+/// `GET /api/collections/{id}`: the collection's public record, with its
+/// crawls, as its page shows it.
+pub(super) async fn collection_api(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let resp = match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        Ok(manifest) => match super::catalog::collection(&state, &manifest, &id) {
+            Some(record) => Json(record).into_response(),
+            None => api_not_found("collection not found"),
+        },
+    };
+    with_public_cors(&state, resp)
+}
+
 /// A `404` for the read-only API. English and untranslated, like the rest of
 /// the API, so a client can match on it.
 pub(super) fn api_not_found(message: &str) -> Response {

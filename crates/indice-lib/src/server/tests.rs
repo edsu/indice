@@ -1285,6 +1285,7 @@ fn collection_with_members(n: usize, tag: &str) -> String {
         rights: None,
         subjects: vec![],
         meta: vec![],
+        status_counts: vec![],
         facets: vec![],
         members,
         crawl_months: vec![],
@@ -1765,24 +1766,24 @@ fn viewer_strings_cannot_fill_slots() {
 #[test]
 fn drafted_note_reads_as_a_sentence_in_italian() {
     use super::collection::drafted_note;
-    let drafted = |fields: &[&str]| crate::collections::Drafted {
+    let drafted = |fields: &[&str]| super::catalog::DraftedRecord {
         model: "m".into(),
         service: String::new(),
         fields: fields.iter().map(|f| f.to_string()).collect(),
-        at: String::new(),
+        reviewed_by: None,
     };
     let it = l10n("it");
     assert_eq!(
-        drafted_note(&it, &drafted(&[]), None),
+        drafted_note(&it, &drafted(&[])),
         "Bozza di alcuni campi generata con m."
     );
     assert_eq!(
-        drafted_note(&it, &drafted(&["description", "narrative", "dates"]), None),
+        drafted_note(&it, &drafted(&["description", "narrative", "dates"])),
         "Bozza di “descrizione”, “ambito e contenuto” e “date” generata con m."
     );
     // English opens with the list, capitalized.
     assert_eq!(
-        drafted_note(&l10n("en"), &drafted(&["narrative"]), None),
+        drafted_note(&l10n("en"), &drafted(&["narrative"])),
         "Narrative drafted with m."
     );
 }

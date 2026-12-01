@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::collections::{Manifest, Source, Wacz};
+use crate::collections::{Collection, Manifest, Source, Wacz};
 use crate::identity::SubjectId;
 
 use super::*;
@@ -156,6 +156,180 @@ pub(super) struct SourceRecord {
     /// A Browsertrix host, without its scheme.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+}
+
+/// One collection, as its page shows it.
+#[derive(Serialize)]
+pub(super) struct CollectionRecord {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub finding_aid: FindingAid,
+    pub crawl_count: usize,
+    pub total_size_bytes: u64,
+    /// Every tool that produced a member crawl, without repeats.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub software: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_end: Option<String>,
+    /// The members' status counts, summed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub status_counts: BTreeMap<u16, u64>,
+    pub created: String,
+    /// Who created the collection, by display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drafted: Option<DraftedRecord>,
+    pub annotation_count: usize,
+    /// Newest first, as the page lists them.
+    pub crawls: Vec<CrawlSummary>,
+    pub url: String,
+    pub api_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+}
+
+/// The curator's description of a collection.
+#[derive(Serialize)]
+pub(super) struct FindingAid {
+    /// As Markdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub narrative: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dates: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<String>,
+}
+
+/// Which parts of the finding aid a language model drafted, as the page's
+/// note says. When it drafted them is not shown, so it stays out.
+#[derive(Serialize)]
+pub(super) struct DraftedRecord {
+    pub model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub service: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// Whoever last saved the finding aid, by display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed_by: Option<String>,
+}
+
+/// A crawl in a collection's list.
+#[derive(Serialize)]
+pub(super) struct CrawlSummary {
+    pub id: String,
+    pub name: String,
+    /// When its first capture was made: the date the list shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_start: Option<String>,
+    pub present: bool,
+    pub remote: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub software: Vec<String>,
+    pub url: String,
+    pub api_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+}
+
+/// The collection `id`, matched exactly, or `None` when there is no such
+/// collection.
+pub(super) fn collection(
+    state: &AppState,
+    manifest: &Manifest,
+    id: &str,
+) -> Option<CollectionRecord> {
+    let c = manifest.collection_by_id(id)?;
+    let origin = &state.origin;
+    let members: Vec<&Wacz> = manifest.members_of(id).collect();
+    let mut newest_first = members.clone();
+    // A crawl with no recorded date sorts last.
+    newest_first.sort_by(|a, b| b.capture_start.cmp(&a.capture_start));
+    let refs = collection_ref(state, c.id.as_ref(), &c.name);
+    Some(CollectionRecord {
+        id: refs.id,
+        name: refs.name,
+        description: c.description.clone(),
+        finding_aid: FindingAid {
+            narrative: c.narrative.clone(),
+            curator: c.curator.clone(),
+            creator: c.creator.clone(),
+            dates: c.dates.clone(),
+            rights: c.rights.clone(),
+            subjects: c.subjects.clone(),
+        },
+        crawl_count: members.len(),
+        total_size_bytes: members.iter().map(|w| w.file_size).sum(),
+        software: collection_software(&members),
+        capture_start: members
+            .iter()
+            .filter_map(|w| w.capture_start.as_deref())
+            .min()
+            .map(ts_to_iso),
+        capture_end: members
+            .iter()
+            .filter_map(|w| w.capture_end.as_deref())
+            .max()
+            .map(ts_to_iso),
+        status_counts: merged_status_counts(&members),
+        created: c.created.clone(),
+        created_by: c.created_by.as_ref().map(|s| custody_name(state, s)),
+        drafted: drafted(state, c),
+        annotation_count: crate::annotations::load(&state.home, &c.id)
+            .map(|v| v.len())
+            .unwrap_or(0),
+        crawls: newest_first
+            .iter()
+            .map(|w| crawl_summary(state, w))
+            .collect(),
+        url: refs.url,
+        api_url: refs.api_url,
+        replay_url: collection_replay_href(&c.id, collection_default_page(&members))
+            .map(|h| format!("{origin}{h}")),
+        thumbnail_url: collection_thumb_href(&state.home, &c.id).map(|h| format!("{origin}{h}")),
+    })
+}
+
+fn drafted(state: &AppState, c: &Collection) -> Option<DraftedRecord> {
+    let d = c.drafted.as_ref()?;
+    Some(DraftedRecord {
+        model: d.model.clone(),
+        service: d.service.clone(),
+        fields: d.fields.clone(),
+        reviewed_by: c.updated_by.as_ref().map(|s| custody_name(state, s)),
+    })
+}
+
+fn crawl_summary(state: &AppState, w: &Wacz) -> CrawlSummary {
+    let origin = &state.origin;
+    CrawlSummary {
+        id: w.id.clone(),
+        name: w.name.clone(),
+        capture_start: w.capture_start.as_deref().map(ts_to_iso),
+        present: w.is_present(&state.home),
+        remote: w.source.is_remote(),
+        page_count: w.page_count,
+        software: w.software.clone(),
+        url: format!("{origin}/crawl/{}", url_encode(&w.id)),
+        api_url: format!("{origin}/api/crawls/{}", url_encode(&w.id)),
+        thumbnail_url: thumb_href(&state.home, &state.index_dir, &w.collection, &w.id)
+            .map(|h| format!("{origin}{h}")),
+    }
 }
 
 /// The crawl `id`, matched exactly, or `None` when there is no such crawl.

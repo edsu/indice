@@ -366,3 +366,135 @@ async fn the_crawl_page_lists_every_status_code() {
         );
     }
 }
+
+/// Give the collection `name` a curator and record `curator@x.edu` as having
+/// created and last saved it.
+fn curate(home: &Path, name: &str) {
+    let mut manifest = Manifest::open(&home.join("index")).unwrap();
+    let who = SubjectId::parse("curator@x.edu").unwrap();
+    let fields = indice_lib::collections::CollectionFields {
+        curator: Some("Dr. Finding Aid".to_string()),
+        ..Default::default()
+    };
+    let id = manifest.apply_fields(name, &fields, "2026-11-30T00:00:00Z", Some(&who));
+    let c = manifest
+        .collections
+        .iter_mut()
+        .find(|c| c.id == id.as_str())
+        .unwrap();
+    c.created_by = Some(who);
+    manifest.save().unwrap();
+}
+
+#[tokio::test]
+async fn a_collection_answers_with_its_record_and_crawls() {
+    let (tmp, coll) = home_with_collection();
+    let (status, json, _) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/collections/{coll}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["id"], coll.as_str());
+    assert_eq!(json["name"], "Test Collection");
+    assert_eq!(json["url"], format!("http://indice.test/collection/{coll}"));
+    assert_eq!(json["crawl_count"], 2);
+    assert!(json["total_size_bytes"].is_u64());
+    let crawls = json["crawls"].as_array().unwrap();
+    assert_eq!(crawls.len(), 2);
+    let mut merged = std::collections::BTreeMap::<String, u64>::new();
+    for c in crawls {
+        let api = c["api_url"].as_str().unwrap();
+        assert!(api.starts_with("http://indice.test/api/crawls/"), "{api}");
+        let path = api.strip_prefix("http://indice.test").unwrap();
+        let (_, crawl, _) = get_json(public_router(tmp.path()), path).await;
+        for (code, n) in crawl["status_counts"].as_object().unwrap() {
+            *merged.entry(code.clone()).or_default() += n.as_u64().unwrap();
+        }
+    }
+    let counts: std::collections::BTreeMap<String, u64> =
+        serde_json::from_value(json["status_counts"].clone()).unwrap();
+    assert_eq!(counts, merged);
+    assert!(is_iso(&json["capture_start"]) && is_iso(&json["capture_end"]));
+    assert!(json["capture_start"].as_str() <= json["capture_end"].as_str());
+    assert!(!has_null(&json), "{json}");
+}
+
+#[tokio::test]
+async fn a_collection_names_its_creator_never_their_identity() {
+    let (tmp, coll) = home_with_collection();
+    curate(tmp.path(), "Test Collection");
+    let (_, json, body) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/collections/{coll}"),
+    )
+    .await;
+    assert_eq!(json["created_by"], "Carol Curator");
+    assert_eq!(json["finding_aid"]["curator"], "Dr. Finding Aid");
+    assert!(!body.contains("curator@x.edu"), "{body}");
+}
+
+#[tokio::test]
+async fn an_empty_collection_answers() {
+    let (tmp, _) = home_with_collection();
+    curate(tmp.path(), "Empty Collection");
+    let (status, json, _) = get_json(
+        public_router(tmp.path()),
+        "/api/collections/empty-collection",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["crawl_count"], 0);
+    assert!(json.get("capture_start").is_none(), "{json}");
+    assert!(json.get("status_counts").is_none(), "{json}");
+    assert!(!has_null(&json), "{json}");
+}
+
+#[tokio::test]
+async fn an_unknown_collection_is_a_json_404() {
+    let (tmp, coll) = home_with_collection();
+    for uri in [
+        "/api/collections/nope".to_string(),
+        format!("/api/collections/{}", &coll[..4]),
+        format!("/api/collections/{}", coll.to_uppercase()),
+    ] {
+        let (status, json, body) = get_json(public_router(tmp.path()), &uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(json["error"].is_string(), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn the_collection_page_and_its_json_agree() {
+    let (tmp, coll) = home_with_collection();
+    curate(tmp.path(), "Test Collection");
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/collections/{coll}"),
+    )
+    .await;
+    let (status, _, html) = get(public_router(tmp.path()), &format!("/collection/{coll}")).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in [
+        &json["name"],
+        &json["finding_aid"]["curator"],
+        &json["created_by"],
+    ] {
+        let v = field.as_str().unwrap();
+        assert!(html.contains(v), "the page lacks {v}");
+    }
+    for c in json["crawls"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        assert!(
+            html.contains(&format!("/crawl/{id}")),
+            "the page lacks crawl {id}"
+        );
+    }
+    let table = status_table(&html);
+    for code in json["status_counts"].as_object().unwrap().keys() {
+        assert!(
+            table.contains(&format!(">{code}<")),
+            "status table lacks {code}"
+        );
+    }
+}

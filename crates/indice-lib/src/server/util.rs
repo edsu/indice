@@ -626,15 +626,19 @@ pub(super) fn members_capture_range(l10n: &L10n, members: &[&Wacz]) -> Option<St
 /// pages, by Browsertrix-Crawler 1.4.2." The list shows each crawl's date
 /// above it, so the sentence leaves it out. `None` when nothing is known. The
 /// view escapes it.
-pub(super) fn provenance_summary(l10n: &L10n, c: &Wacz) -> Option<String> {
+pub(super) fn provenance_summary(
+    l10n: &L10n,
+    page_count: Option<u64>,
+    software: &[String],
+) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(n) = c.page_count {
+    if let Some(n) = page_count {
         parts.push(counted_message(l10n, "crawl-summary-pages", n));
     }
-    if !c.software.is_empty() {
+    if !software.is_empty() {
         parts.push(l10n.tr_args(
             "crawl-summary-by",
-            &[("software", FluentArg::Str(&list_and(l10n, &c.software)))],
+            &[("software", FluentArg::Str(&list_and(l10n, software)))],
         ));
     }
     let mut sentence = parts.join(", ");
