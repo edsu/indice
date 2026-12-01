@@ -1027,6 +1027,11 @@ async fn pages_vary_on_accept_language() {
         format!("/files/{id}"),
         "/api/search?q=x".to_string(),
         "/api/annotations".to_string(),
+        "/api/".to_string(),
+        "/api/collections".to_string(),
+        "/api/collections/c".to_string(),
+        "/api/collections/nope".to_string(),
+        format!("/api/crawls/{id}"),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1049,6 +1054,9 @@ fn only_shared_answers_skip_the_readers_language() {
         "/crawl/abc/2025/https://example.org/pages"
     ));
     assert!(!same(&Method::POST, "/api/annotations"));
+    assert!(same(&Method::GET, "/api/collections"));
+    assert!(!same(&Method::POST, "/api/collections"));
+    assert!(!same(&Method::POST, "/api/crawls/abc/delete"));
     assert!(!same(&Method::GET, "/collection/c"));
 }
 

@@ -35,7 +35,8 @@ impl axum::extract::FromRequestParts<Arc<AppState>> for L10n {
 /// Whether the answer at `path` is the same for every reader, whatever their
 /// language: static files, archive bytes and thumbnails, the health probe and
 /// robots.txt, the documented public API (`GET /api/search`, `GET
-/// /api/annotations`), and the manifests and page lists ReplayWeb.page reads.
+/// /api/annotations` and the read-only records under `GET /api/`), and the
+/// manifests and page lists ReplayWeb.page reads.
 /// Every route the replay router serves is here, so the replay origin never
 /// translates. These answer in English, refusals included, and do not vary.
 pub(super) fn same_for_every_language(method: &Method, path: &str) -> bool {
@@ -54,6 +55,19 @@ pub(super) fn same_for_every_language(method: &Method, path: &str) -> bool {
     // translated.
     if path == "/api/annotations" {
         return matches!(*method, Method::GET | Method::HEAD);
+    }
+    // The read-only records: `/api/`, `/api/collections`,
+    // `/api/collections/{id}` and `/api/crawls/{id}`. A curator's
+    // `POST /api/collections` and the deletes are the workroom's.
+    if matches!(*method, Method::GET | Method::HEAD)
+        && matches!(
+            path.split('/').collect::<Vec<_>>()[..],
+            ["", "api"]
+                | ["", "api", "" | "collections"]
+                | ["", "api", "collections" | "crawls", _]
+        )
+    {
+        return true;
     }
     // `/crawl/{id}/replay.json`, `/collection/{id}/pages` and the like, and not
     // a replayed page whose own address ends in `/pages`, which has more parts.
