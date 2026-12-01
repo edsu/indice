@@ -98,10 +98,18 @@ pub(super) async fn instance_api(State(state): State<Arc<AppState>>) -> Response
 pub(super) async fn collections_api(State(state): State<Arc<AppState>>) -> Response {
     let resp = match Manifest::open(&state.index_dir) {
         Err(e) => api_failure(e),
-        Ok(manifest) => Json(serde_json::json!({
-            "collections": super::catalog::collections(&state, &manifest),
-        }))
-        .into_response(),
+        // A struct rather than `json!`, which would sort each summary's
+        // fields alphabetically on its way through a `Value`.
+        Ok(manifest) => {
+            #[derive(Serialize)]
+            struct List {
+                collections: Vec<super::catalog::CollectionSummary>,
+            }
+            Json(List {
+                collections: super::catalog::collections(&state, &manifest),
+            })
+            .into_response()
+        }
     };
     with_public_cors(&state, resp)
 }
