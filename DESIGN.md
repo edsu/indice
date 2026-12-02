@@ -145,6 +145,7 @@ it still resolves.
 | `GET /api/collections` | Every collection as JSON, as the homepage's cards show them. Shares its path with the guarded `POST` that creates one |
 | `GET /api/collections/{id}` | One collection as JSON, as its page shows it, with its crawls |
 | `GET /api/crawls/{id}` | One crawl as JSON, as its page shows it |
+| `GET /api/resolve?url=` | Every capture of one exact URL across the instance's crawls, oldest first or nearest `datetime=` (see *The read-only JSON API*) |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -210,6 +211,23 @@ an `/api/` path no route matches, gets the same shape
 a server, nothing on a workstation (`a_server_lets_any_site_read_a_crawl`,
 `a_workstation_does_not_let_other_sites_read_a_crawl`). None of these routes is on the
 replay origin (`the_replay_origin_has_no_write_or_page_routes`).
+
+`catalog::resolve` answers "what captures of this URL does the instance hold?", for
+`GET /api/resolve` and for what will serve the same answer in other shapes (Memento's
+TimeMap and TimeGate, an MCP tool). It is built on `SearchIndex::captures`, an exact term
+query on the page documents' `url` field in every collection, which reads every match
+rather than the top few, since ordering by nearness to a time has to see all of them
+(`captures_returns_every_match`). The URL is matched as the crawler recorded it, because
+the index stores it that way: no scheme, slash or case folding, so `http://` and `https://`
+are different URLs (`captures_match_the_stored_url_exactly`,
+`a_url_with_no_captures_is_an_empty_list`). That covers pages only, as the search index
+holds them; a lookup over every resource, keyed by SURT with payload digests, would need
+a URL index built from each WACZ's CDX at index time, which nothing keeps today. The
+resolver returns plain records, so such an index could replace what is underneath it
+without changing what it answers. Captures at the same second go by crawl id, since the
+index returns matches in no fixed order (`captures_at_the_same_time_are_ordered_by_crawl`),
+and a hit whose crawl the manifest no longer lists is dropped and not counted
+(`a_capture_whose_crawl_is_gone_is_not_counted`).
 
 ---
 
