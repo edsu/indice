@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::collections::{Collection, Manifest, Source, Wacz};
+use crate::collections::{host_of, Collection, Manifest, Source, Wacz};
 use crate::identity::SubjectId;
 
 use super::*;
@@ -146,16 +146,26 @@ pub(super) struct ArchiveItProvenance {
 /// Where the WACZ lives, reduced to what a visitor may see.
 #[derive(Serialize)]
 pub(super) struct SourceRecord {
-    /// `file`, `url`, `browsertrix` or `browsertrix-public`.
-    pub kind: &'static str,
+    pub kind: SourceKind,
     /// A local file's name, or a Browsertrix resource's: never a path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// A Browsertrix host, without its scheme.
+    /// A Browsertrix host, without its scheme or any path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+}
+
+/// Which kind of [`Source`] a record describes, sent as `file`, `url`,
+/// `browsertrix` or `browsertrix-public`.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum SourceKind {
+    File,
+    Url,
+    Browsertrix,
+    BrowsertrixPublic,
 }
 
 /// One collection, as its page shows it.
@@ -528,12 +538,12 @@ fn provenance(c: &Wacz) -> Provenance {
         nested_waczs: c.nested_waczs,
         wacz_modified: c.modified.clone(),
         browsertrix: c.browsertrix.as_ref().map(|bt| BrowsertrixProvenance {
-            host: without_scheme(&bt.host).to_string(),
+            host: host_of(&bt.host).to_string(),
             item_id: non_empty(&bt.item_id),
             review_rating: bt.review_status,
         }),
         archive_it: c.archive_it.as_ref().map(|ait| ArchiveItProvenance {
-            host: without_scheme(&ait.host).to_string(),
+            host: host_of(&ait.host).to_string(),
             collection_title: non_empty(&ait.collection_title),
             crawl_id: (ait.crawl_id != 0).then_some(ait.crawl_id),
             warc_count: (ait.warc_count != 0).then_some(ait.warc_count),
@@ -546,7 +556,7 @@ fn source_record(source: &Source) -> SourceRecord {
         // A path outside the home is absolute, and would tell a stranger how
         // the server's disk is laid out.
         Source::File(p) => SourceRecord {
-            kind: "file",
+            kind: SourceKind::File,
             file: Some(
                 p.file_name()
                     .unwrap_or(p.as_os_str())
@@ -556,30 +566,28 @@ fn source_record(source: &Source) -> SourceRecord {
             url: None,
             host: None,
         },
+        // A curator may add a WACZ by a presigned URL, or one with a password
+        // in it; the page shows neither. wabac.js still reads the full URL,
+        // through `/files/{id}`, to replay it.
         Source::Url(u) => SourceRecord {
-            kind: "url",
+            kind: SourceKind::Url,
             file: None,
-            url: Some(u.clone()),
+            url: Some(crate::http_range::without_secrets(u)),
             host: None,
         },
         Source::Browsertrix { host, resource, .. } => SourceRecord {
-            kind: "browsertrix",
+            kind: SourceKind::Browsertrix,
             file: Some(resource.clone()),
             url: None,
-            host: Some(without_scheme(host).to_string()),
+            host: Some(host_of(host).to_string()),
         },
         Source::BrowsertrixPublic { host, resource, .. } => SourceRecord {
-            kind: "browsertrix-public",
+            kind: SourceKind::BrowsertrixPublic,
             file: Some(resource.clone()),
             url: None,
-            host: Some(without_scheme(host).to_string()),
+            host: Some(host_of(host).to_string()),
         },
     }
-}
-
-fn without_scheme(host: &str) -> &str {
-    host.trim_start_matches("https://")
-        .trim_start_matches("http://")
 }
 
 fn non_empty(s: &str) -> Option<String> {

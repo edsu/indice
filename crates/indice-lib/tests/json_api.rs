@@ -636,3 +636,120 @@ async fn an_imported_crawl_shows_nothing_its_page_hides() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_browsertrix_host_reads_the_same_on_the_page_and_in_the_json() {
+    use indice_lib::collections::{BrowsertrixRef, Source};
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    // As a curator may type it: with a trailing slash, or a path.
+    edit_crawl(tmp.path(), &id, |w| {
+        w.source = Source::Browsertrix {
+            host: "https://bx.example.org/app/".to_string(),
+            org: "org".to_string(),
+            item: "item".to_string(),
+            resource: "crawl.wacz".to_string(),
+        };
+        w.browsertrix = Some(BrowsertrixRef {
+            host: "https://bx.example.org/".to_string(),
+            item_id: "item".to_string(),
+            resource_hash: String::new(),
+            review_status: None,
+        });
+    });
+    let (_, json, _) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(json["source"]["host"], "bx.example.org");
+    assert_eq!(json["provenance"]["browsertrix"]["host"], "bx.example.org");
+    let (_, _, page) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert!(page.contains("Browsertrix (bx.example.org), file crawl.wacz"));
+    assert!(!page.contains("bx.example.org/"), "{page}");
+}
+
+#[tokio::test]
+async fn a_url_source_is_shown_without_its_secrets() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    edit_crawl(tmp.path(), &id, |w| {
+        w.source = indice_lib::collections::Source::Url(
+            "https://key:PASS-SECRET@s3.example.org/b/w.wacz?X-Amz-Signature=SIG-SECRET"
+                .to_string(),
+        )
+    });
+    let (_, json, crawl) = get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+    assert_eq!(json["source"]["url"], "https://s3.example.org/b/w.wacz");
+    let (_, _, page) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert!(page.contains("Read from https://s3.example.org/b/w.wacz"));
+    for body in [&crawl, &page] {
+        for secret in ["PASS-SECRET", "SIG-SECRET"] {
+            assert!(!body.contains(secret), "{secret} shown: {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_drafted_finding_aid_names_its_reviewer_never_their_identity() {
+    let (tmp, coll) = home_with_collection();
+    let mut manifest = Manifest::open(&tmp.path().join("index")).unwrap();
+    // As a curator's save of a model's draft records it.
+    let fields = indice_lib::collections::CollectionFields {
+        description: Some("A drafted description.".to_string()),
+        drafted: Some(indice_lib::collections::Drafted {
+            model: "a-model".to_string(),
+            service: "a-service".to_string(),
+            fields: vec!["description".to_string()],
+            at: "2026-11-30T00:00:00Z".to_string(),
+        }),
+        ..Default::default()
+    };
+    let who = SubjectId::parse("curator@x.edu").unwrap();
+    manifest.apply_fields(
+        "Test Collection",
+        &fields,
+        "2026-11-30T00:00:00Z",
+        Some(&who),
+    );
+    manifest.save().unwrap();
+    let (_, json, body) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/collections/{coll}"),
+    )
+    .await;
+    assert_eq!(json["drafted"]["model"], "a-model");
+    assert_eq!(json["drafted"]["reviewed_by"], "Carol Curator");
+    assert!(!body.contains("curator@x.edu"), "{body}");
+}
+
+#[tokio::test]
+async fn a_failure_is_json_and_names_nothing_on_the_server() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let app = public_router(tmp.path());
+    std::fs::write(tmp.path().join("index/waczs.json"), "not json").unwrap();
+    let home = tmp.path().to_string_lossy().into_owned();
+    for uri in [
+        "/api/".to_string(),
+        "/api/collections".to_string(),
+        "/api/collections/test-collection".to_string(),
+        format!("/api/crawls/{id}"),
+    ] {
+        let (status, headers, body) = get(app.clone(), &uri).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["error"], "internal error", "{uri}");
+        assert!(headers.contains_key("access-control-allow-origin"), "{uri}");
+        assert!(!body.contains(&home) && !body.contains("waczs"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn an_api_path_no_route_matches_is_still_json() {
+    let (tmp, _) = home_with_collection();
+    for uri in ["/api/crawls/%FF", "/api/collections/", "/api/nothing-here"] {
+        let (status, headers, body) = get(public_router(tmp.path()), uri).await;
+        assert!(status.is_client_error(), "{uri}: {status}");
+        let json: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or_else(|_| panic!("{uri}: {body}"));
+        assert!(json["error"].is_string(), "{uri}: {body}");
+        assert!(headers.contains_key("access-control-allow-origin"), "{uri}");
+    }
+}

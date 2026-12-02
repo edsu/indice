@@ -181,11 +181,19 @@ The records are what is public, already resolved. Custody (`added_by`, `created_
 reviewer of a drafted finding aid) is the display name `users.yaml` gives the stored
 `SubjectId`, never the identity itself, including for a subject the roster no longer lists
 (`a_crawl_names_who_added_it_never_their_identity`,
-`an_unknown_curator_is_still_not_shown_by_identity`). A local file is its file name: the
-stored path is relative to the home, or absolute for a WACZ kept outside it, and either
-would show a stranger how the server's disk is laid out
+`an_unknown_curator_is_still_not_shown_by_identity`,
+`a_drafted_finding_aid_names_its_reviewer_never_their_identity`). A local file is its file
+name: the stored path is relative to the home, or absolute for a WACZ kept outside it, and
+either would show a stranger how the server's disk is laid out
 (`a_local_crawl_shows_its_file_name_never_its_path`,
-`the_crawl_page_shows_a_file_name_never_a_path`). The records are their own structs rather
+`the_crawl_page_shows_a_file_name_never_a_path`). A remote URL loses any `user:pass@` and
+its query, where a presigned signature lives (`http_range::without_secrets`,
+`a_url_source_is_shown_without_its_secrets`); wabac.js still reads the full URL, through
+the `/files/{id}` redirect, to replay it. A Browsertrix host is its host alone, without a
+scheme or path. The crawl page words its source line from the record's `source`, so the
+page cannot show more of it than the JSON does
+(`a_browsertrix_host_reads_the_same_on_the_page_and_in_the_json`). The records are their
+own structs rather
 than the manifest's `Wacz` and `Collection` with fields skipped, so a change to
 `waczs.json` does not change the API.
 
@@ -194,7 +202,10 @@ page lists it too, collapsed under its capture-quality summary), Markdown source
 note or narrative. An absent field is omitted rather than `null`
 (`absent_fields_are_omitted_not_null`). Every URL is absolute, from `AppState::origin`;
 the pages strip it back off (`util::on_site`) to link within the site. Errors are
-`{"error": …}`, with the request id as `reference` on a `500`. Each route sends
+`{"error": …}`, with the request id as `reference` on a `500` and the cause only in the
+log (`a_failure_is_json_and_names_nothing_on_the_server`); an id that can't be decoded, or
+an `/api/` path no route matches, gets the same shape
+(`an_api_path_no_route_matches_is_still_json`). Each route sends
 `Access-Control-Allow-Origin` from `AppState::public_cors`, like the archive bytes: `*` on
 a server, nothing on a workstation (`a_server_lets_any_site_read_a_crawl`,
 `a_workstation_does_not_let_other_sites_read_a_crawl`). None of these routes is on the

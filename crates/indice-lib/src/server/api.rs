@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -72,14 +73,17 @@ pub(super) async fn search_api(
 /// `GET /api/crawls/{id}`: the crawl's public record, as its page shows it.
 pub(super) async fn crawl_api(
     State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
+    id: Result<axum::extract::Path<String>, PathRejection>,
 ) -> Response {
-    let resp = match Manifest::open(&state.index_dir) {
-        Err(e) => api_failure(e),
-        Ok(manifest) => match super::catalog::crawl(&state, &manifest, &id) {
-            Some(record) => Json(record).into_response(),
-            None => api_not_found("crawl not found"),
-        },
+    let resp = match (id, Manifest::open(&state.index_dir)) {
+        (Err(e), _) => api_error(e.status(), &e.body_text()),
+        (_, Err(e)) => api_failure(e),
+        (Ok(axum::extract::Path(id)), Ok(manifest)) => {
+            match super::catalog::crawl(&state, &manifest, &id) {
+                Some(record) => Json(record).into_response(),
+                None => api_not_found("crawl not found"),
+            }
+        }
     };
     with_public_cors(&state, resp)
 }
@@ -118,26 +122,36 @@ pub(super) async fn collections_api(State(state): State<Arc<AppState>>) -> Respo
 /// crawls, as its page shows it.
 pub(super) async fn collection_api(
     State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
+    id: Result<axum::extract::Path<String>, PathRejection>,
 ) -> Response {
-    let resp = match Manifest::open(&state.index_dir) {
-        Err(e) => api_failure(e),
-        Ok(manifest) => match super::catalog::collection(&state, &manifest, &id) {
-            Some(record) => Json(record).into_response(),
-            None => api_not_found("collection not found"),
-        },
+    let resp = match (id, Manifest::open(&state.index_dir)) {
+        (Err(e), _) => api_error(e.status(), &e.body_text()),
+        (_, Err(e)) => api_failure(e),
+        (Ok(axum::extract::Path(id)), Ok(manifest)) => {
+            match super::catalog::collection(&state, &manifest, &id) {
+                Some(record) => Json(record).into_response(),
+                None => api_not_found("collection not found"),
+            }
+        }
     };
     with_public_cors(&state, resp)
+}
+
+/// An `/api/` path that no route matches: answered in the API's shape rather
+/// than as an empty `404`, so a client on another site can read why.
+pub(super) async fn api_no_route(State(state): State<Arc<AppState>>) -> Response {
+    with_public_cors(&state, api_not_found("no such route"))
 }
 
 /// A `404` for the read-only API. English and untranslated, like the rest of
 /// the API, so a client can match on it.
 pub(super) fn api_not_found(message: &str) -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({ "error": message })),
-    )
-        .into_response()
+    api_error(StatusCode::NOT_FOUND, message)
+}
+
+/// An error from the read-only API, as `{"error": message}`.
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
 /// A `500` for the read-only API. As [`error_response`], the cause goes to the

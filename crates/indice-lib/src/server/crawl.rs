@@ -78,7 +78,7 @@ pub(super) async fn crawl_page(
         remote: record.remote,
         provenance,
         status_counts: record.status_counts.iter().map(|(k, v)| (*k, *v)).collect(),
-        source: c.source.describe(l10n),
+        source: source_line(l10n, &record.source),
         size: l10n.size(record.size_bytes),
         sha_short: record
             .sha256
@@ -96,6 +96,30 @@ pub(super) async fn crawl_page(
     };
 
     views::crawl(&page).into_response()
+}
+
+/// Where the WACZ lives, said for a reader, from the record the JSON sends,
+/// so the page can show nothing the record holds back.
+fn source_line(l10n: &L10n, s: &super::catalog::SourceRecord) -> String {
+    use super::catalog::SourceKind;
+    use crate::i18n::FluentArg::Str;
+    let host = Str(s.host.as_deref().unwrap_or(""));
+    let file = Str(s.file.as_deref().unwrap_or(""));
+    match s.kind {
+        SourceKind::File => l10n.tr_args("source-describe-file", &[("path", file)]),
+        SourceKind::Url => l10n.tr_args(
+            "source-describe-url",
+            &[("url", Str(s.url.as_deref().unwrap_or("")))],
+        ),
+        SourceKind::Browsertrix => l10n.tr_args(
+            "source-describe-browsertrix",
+            &[("host", host), ("file", file)],
+        ),
+        SourceKind::BrowsertrixPublic => l10n.tr_args(
+            "source-describe-browsertrix-public",
+            &[("host", host), ("file", file)],
+        ),
+    }
 }
 
 /// The provenance panel: how the crawl was produced. Only rows with data show.

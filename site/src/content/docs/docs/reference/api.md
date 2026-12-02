@@ -20,7 +20,7 @@ Four routes describe what an instance holds: the instance itself, its collection
 - **Who added a crawl or created a collection** is their display name from `users.yaml`. For someone with no name there, it is the part of their login before the `@`, never the whole address.
 - **A crawl stored in this archive** is named by its file name, never its path on the server.
 - **A crawl note and a collection's narrative** are Markdown, as the curator wrote them. A page escapes any raw HTML in them and drops images and links that are not `http`, `https` or `mailto`, so a client that renders them should do the same.
-- **Errors** for a record are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
+- **Errors** are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, `{"error": "no such route"}` with a `404` for any other path under `/api/`, a `400` for an id that can't be decoded, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
 - **On a server**, every answer carries `Access-Control-Allow-Origin: *`, so a page on another site can read it. A workstation sends no such header, so its archive stays private to the machine.
 
 `/api/search` predates these conventions: it sends `null` for an absent field and 14-digit timestamps (`20250802185600`).
@@ -199,7 +199,7 @@ curl 'https://archive.example.org/api/crawls/dec0c0d4'
 - `seed_pages[]`: the pages the crawl started from, each with its `url`, `title`, `timestamp`, and `replay_url`. A seed page whose URL can't be replayed has no `replay_url`.
 - `provenance`: how the crawl was produced, with any of `software`, `operator`, `user_agent`, `robots`, `hostname`, `is_part_of`, `conforms_to`, `keywords`, `licenses`, `page_count`, `nested_waczs` (for a WACZ bundling others, how many), `wacz_modified`, and for an imported crawl `browsertrix` (`host`, `item_id`, `review_rating` from 1 to 5) or `archive_it` (`host`, `collection_title`, `crawl_id`, `warc_count`).
 - `status_counts`: how many captures got each HTTP status.
-- `source`: where the WACZ lives. `kind` is `file` (stored in this archive, with its `file` name), `url` (fetched from `url`), or `browsertrix` or `browsertrix-public` (streamed from a Browsertrix `host`, with the resource's `file` name).
+- `source`: where the WACZ lives. `kind` is `file` (stored in this archive, with its `file` name), `url` (fetched from `url`, shown without any `user:pass@` or query string, so a password or presigned signature in it stays out), or `browsertrix` or `browsertrix-public` (streamed from a Browsertrix `host`, given without its scheme, with the resource's `file` name).
 - `size_bytes`, `sha256`: the WACZ's size and hash. `crawled`: when the crawl ran; `indexed`: when this archive indexed it.
 - `capture_start`, `capture_end`: its earliest and latest captures.
 - `present`: whether its WACZ can be read now; `remote`: whether it is fetched from a remote host at replay time.
