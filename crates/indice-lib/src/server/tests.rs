@@ -1934,3 +1934,21 @@ fn captures_order_oldest_first_or_nearest() {
     catalog::order(&mut hits, Some(datetime!(2023-01-01 00:00:00 UTC)));
     assert_eq!(stamps(&hits), ["2022", "2024", "2020"]);
 }
+
+#[test]
+fn captures_at_the_same_time_are_ordered_by_crawl() {
+    use time::macros::datetime;
+    let hit = |crawl: &str| crate::search::CaptureHit {
+        url: "https://ex.test/".to_string(),
+        timestamp: "20240101000000".to_string(),
+        title: String::new(),
+        status: None,
+        crawl_id: crawl.to_string(),
+    };
+    for near in [None, Some(datetime!(2025-01-01 00:00:00 UTC))] {
+        let mut hits = vec![hit("b"), hit("c"), hit("a")];
+        catalog::order(&mut hits, near);
+        let crawls: Vec<_> = hits.iter().map(|h| h.crawl_id.as_str()).collect();
+        assert_eq!(crawls, ["a", "b", "c"], "{near:?}");
+    }
+}

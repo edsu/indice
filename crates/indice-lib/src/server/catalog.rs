@@ -684,13 +684,18 @@ pub(super) fn resolve(
 
 /// Oldest first, or with `near`, nearest it first, the earlier of two
 /// captures as near as each other first. A timestamp that isn't a date sorts
-/// last.
+/// last. Captures made at the same second go by crawl id, so the order is the
+/// same on every request: the index hands its matches back in no fixed order.
 pub(super) fn order(hits: &mut [CaptureHit], near: Option<OffsetDateTime>) {
     match near {
-        None => hits.sort_by(|a, b| a.timestamp.cmp(&b.timestamp)),
+        None => hits.sort_by(|a, b| (&a.timestamp, &a.crawl_id).cmp(&(&b.timestamp, &b.crawl_id))),
         Some(near) => hits.sort_by_cached_key(|h| {
             let away = digits_datetime(&h.timestamp).map(|at| (at - near).abs());
-            (away.unwrap_or(time::Duration::MAX), h.timestamp.clone())
+            (
+                away.unwrap_or(time::Duration::MAX),
+                h.timestamp.clone(),
+                h.crawl_id.clone(),
+            )
         }),
     }
 }
