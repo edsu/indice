@@ -24,6 +24,7 @@ indice index <files>                  indice serve
        ├── HTML text ──► Tantivy              ├── GET /             → homepage
        ├── WACZ metadata ──► Tantivy          ├── GET /search?q=    → search results
        └── manifest ───► waczs.json           ├── GET /api/search   → search JSON
+                                              ├── GET /api/…        → instance, collection, crawl JSON
                                               ├── GET /files/{id}   → WACZ byte-range
                                               └── GET /crawl/{id}/{ts}/{url} → viewer
                                                      │ frames
@@ -140,6 +141,10 @@ it still resolves.
 | `GET /collection/{id}` | Collection detail: metadata, a scoped facet overview, and member crawls |
 | `GET /crawl/{id}` | Crawl detail: provenance, file metadata, a scoped facet overview, and seed pages (a crawl is one WACZ) |
 | `GET /api/search?q=...` | Full-text search → JSON (results, `total`, `capped`, `facets`) |
+| `GET /api/` | The instance as JSON: name, versions, counts, capabilities, and the other routes' URLs (see *The read-only JSON API*) |
+| `GET /api/collections` | Every collection as JSON, as the homepage's cards show them. Shares its path with the guarded `POST` that creates one |
+| `GET /api/collections/{id}` | One collection as JSON, as its page shows it, with its crawls |
+| `GET /api/crawls/{id}` | One crawl as JSON, as its page shows it |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -161,6 +166,50 @@ The replay listener, on its own origin (see *Replay Viewer*), serves only these:
 | `GET /replay/{ui,sw,agent}.js` | ReplayWeb.page, its service worker, and the frame's agent |
 | `GET /files/{id}`, `GET /{collection,crawl}/{id}/replay.json`, `GET /{collection,crawl}/{id}/pages` | Replay data, as on the app listener |
 | `GET /health` | Liveness, as on the app listener |
+
+### The read-only JSON API
+
+`server/catalog.rs` is the read model: it turns the manifest and the roster into plain
+records of the instance, a collection, a collection's summary and a crawl. The `/api/`
+routes serialize those records, and the crawl page, the collection page and the homepage's
+cards are built from the same ones, adding only formatting, translation and the index's
+browse aids (facets, the crawl-month timeline). A fact reaches a page and its JSON through
+one function or reaches neither, so the two cannot show different things
+(`the_crawl_page_and_its_json_agree`, `the_collection_page_and_its_json_agree`).
+
+The records are what is public, already resolved. Custody (`added_by`, `created_by`, the
+reviewer of a drafted finding aid) is the display name `users.yaml` gives the stored
+`SubjectId`, never the identity itself, including for a subject the roster no longer lists
+(`a_crawl_names_who_added_it_never_their_identity`,
+`an_unknown_curator_is_still_not_shown_by_identity`,
+`a_drafted_finding_aid_names_its_reviewer_never_their_identity`). A local file is its file
+name: the stored path is relative to the home, or absolute for a WACZ kept outside it, and
+either would show a stranger how the server's disk is laid out
+(`a_local_crawl_shows_its_file_name_never_its_path`,
+`the_crawl_page_shows_a_file_name_never_a_path`). A remote URL loses any `user:pass@` and
+its query, where a presigned signature lives (`http_range::without_secrets`,
+`a_url_source_is_shown_without_its_secrets`); wabac.js still reads the full URL, through
+the `/files/{id}` redirect, to replay it. A Browsertrix host is its host alone, without a
+scheme or path. The crawl page words its source line from the record's `source`, so the
+page cannot show more of it than the JSON does
+(`a_browsertrix_host_reads_the_same_on_the_page_and_in_the_json`). The records are their
+own structs rather
+than the manifest's `Wacz` and `Collection` with fields skipped, so a change to
+`waczs.json` does not change the API.
+
+Values are raw: ISO 8601 timestamps, sizes in bytes, the full status-code histogram (each
+page lists it too, collapsed under its capture-quality summary), Markdown source for a
+note or narrative. An absent field is omitted rather than `null`
+(`absent_fields_are_omitted_not_null`). Every URL is absolute, from `AppState::origin`;
+the pages strip it back off (`util::on_site`) to link within the site. Errors are
+`{"error": …}`, with the request id as `reference` on a `500` and the cause only in the
+log (`a_failure_is_json_and_names_nothing_on_the_server`); an id that can't be decoded, or
+an `/api/` path no route matches, gets the same shape
+(`an_api_path_no_route_matches_is_still_json`). Each route sends
+`Access-Control-Allow-Origin` from `AppState::public_cors`, like the archive bytes: `*` on
+a server, nothing on a workstation (`a_server_lets_any_site_read_a_crawl`,
+`a_workstation_does_not_let_other_sites_read_a_crawl`). None of these routes is on the
+replay origin (`the_replay_origin_has_no_write_or_page_routes`).
 
 ---
 
@@ -1813,7 +1862,8 @@ the English message's in the Fluent syntax tree.
 JSON-LD already vary on `Accept`). Answers that are the same for every reader do not:
 static files under `/assets/` and `/replay/`, archive bytes at `/files/`, thumbnails,
 `/health`, `robots.txt`, the documented public API (`GET /api/search`,
-`GET /api/annotations`) and the manifests and page lists ReplayWeb.page reads
+`GET /api/annotations` and the read-only records under `GET /api/`) and the
+manifests and page lists ReplayWeb.page reads
 (`/crawl/{id}/replay.json`, `/collection/{id}/pages` and the like).
 `server::i18n::same_for_every_language` names them, and every route on the replay
 origin is among them, so replay never translates. A refusal made before a handler runs

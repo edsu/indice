@@ -116,6 +116,11 @@ h2 { font-size: var(--t-xl); border-bottom: 1px solid var(--rule); padding-botto
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .section-head h2 { border: none; padding: 0; margin: 0; }
 
+/* Every status code, collapsed under the capture-quality summary */
+.status-codes { margin: 0.6rem 0 0; }
+.status-codes > summary { cursor: pointer; color: var(--accent); font-size: var(--t-sm); width: fit-content; }
+.status-codes table.meta { width: auto; margin-top: 0.4rem; }
+
 /* Search tips disclosure */
 .tips { margin: 0 0 2rem; font-size: var(--t-sm); }
 .tips summary { cursor: pointer; color: var(--accent); width: fit-content; }

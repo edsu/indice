@@ -41,6 +41,7 @@ pub(super) const UPLOAD_FRAMING_ALLOWANCE: u64 = 64 * 1024;
 mod api;
 mod assets;
 mod auth;
+mod catalog;
 mod collection;
 mod crawl;
 mod headers;
@@ -823,7 +824,16 @@ fn build_routers(
         .route("/collection/{id}/{*page}", get(replay_page))
         .route("/thumb/{id}", get(thumb_handler))
         .route("/collection-thumb/{id}", get(collection_thumb_handler))
+        .route("/api", get(instance_api))
+        .route("/api/", get(instance_api))
         .route("/api/search", get(search_api))
+        // The guarded POST to the same path, which creates a collection, is
+        // in the management block below, as for /api/annotations.
+        .route("/api/collections", get(collections_api))
+        .route("/api/collections/{id}", get(collection_api))
+        .route("/api/crawls/{id}", get(crawl_api))
+        // Any other `/api/` GET: a JSON 404, as the routes above answer.
+        .route("/api/{*rest}", get(api_no_route))
         // Public read of page annotations (display is public; writes are gated below).
         .route("/api/annotations", get(list_annotations))
         .route("/assets/{*path}", get(asset_handler))

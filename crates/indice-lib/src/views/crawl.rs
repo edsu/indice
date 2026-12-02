@@ -6,7 +6,9 @@ use super::*;
 
 /// A seed page listed on a crawl detail page.
 pub struct PageItem {
-    pub href: String,
+    /// Where it replays; `None` for a URL that cannot form a replay link,
+    /// which is listed unlinked.
+    pub href: Option<String>,
     pub title: String,
     pub url: String,
 }
@@ -35,6 +37,8 @@ pub struct CrawlPage {
     /// source) rather than stored in `<home>/archive`.
     pub remote: bool,
     pub provenance: Vec<MetaRow>,
+    /// Every status code the crawl recorded and its count, by code.
+    pub status_counts: Vec<(u16, u64)>,
     pub source: String,
     pub size: String,
     pub sha_short: String,
@@ -82,6 +86,7 @@ pub fn crawl(p: &CrawlPage) -> Markup {
         @if !p.provenance.is_empty() {
             h2 { (t("crawl-provenance")) }
             (meta_table(&p.provenance))
+            (status_codes(&p.status_counts, l10n))
         }
 
         h2 { (t("crawl-file")) }
@@ -115,7 +120,7 @@ pub fn crawl(p: &CrawlPage) -> Markup {
             ul.pages {
                 @for pg in &p.pages {
                     li {
-                        a href=(pg.href) { (pg.title) }
+                        @if let Some(href) = &pg.href { a href=(href) { (pg.title) } } @else { (pg.title) }
                         div.result-url { (pg.url) }
                     }
                 }

@@ -1,8 +1,10 @@
-//! The JSON APIs: full-text search, and the page-annotations read/write
-//! endpoints.
+//! The JSON APIs: full-text search, the read-only records of the instance,
+//! its collections and its crawls (built in `catalog`), and the
+//! page-annotations read/write endpoints.
 
 use std::sync::Arc;
 
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -66,6 +68,114 @@ pub(super) async fn search_api(
         }
         Err(e) => error_response(&L10n::default(), e),
     }
+}
+
+/// `GET /api/crawls/{id}`: the crawl's public record, as its page shows it.
+pub(super) async fn crawl_api(
+    State(state): State<Arc<AppState>>,
+    id: Result<axum::extract::Path<String>, PathRejection>,
+) -> Response {
+    let resp = match (id, Manifest::open(&state.index_dir)) {
+        (Err(e), _) => api_error(e.status(), &e.body_text()),
+        (_, Err(e)) => api_failure(e),
+        (Ok(axum::extract::Path(id)), Ok(manifest)) => {
+            match super::catalog::crawl(&state, &manifest, &id) {
+                Some(record) => Json(record).into_response(),
+                None => api_not_found("crawl not found"),
+            }
+        }
+    };
+    with_public_cors(&state, resp)
+}
+
+/// `GET /api/`: the instance, and the URLs of the other routes.
+pub(super) async fn instance_api(State(state): State<Arc<AppState>>) -> Response {
+    let resp = match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        Ok(manifest) => Json(super::catalog::instance(&state, &manifest)).into_response(),
+    };
+    with_public_cors(&state, resp)
+}
+
+/// `GET /api/collections`: every collection, as the homepage's cards show
+/// them. The guarded `POST` to the same path creates one.
+pub(super) async fn collections_api(State(state): State<Arc<AppState>>) -> Response {
+    let resp = match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        // A struct rather than `json!`, which would sort each summary's
+        // fields alphabetically on its way through a `Value`.
+        Ok(manifest) => {
+            #[derive(Serialize)]
+            struct List {
+                collections: Vec<super::catalog::CollectionSummary>,
+            }
+            Json(List {
+                collections: super::catalog::collections(&state, &manifest),
+            })
+            .into_response()
+        }
+    };
+    with_public_cors(&state, resp)
+}
+
+/// `GET /api/collections/{id}`: the collection's public record, with its
+/// crawls, as its page shows it.
+pub(super) async fn collection_api(
+    State(state): State<Arc<AppState>>,
+    id: Result<axum::extract::Path<String>, PathRejection>,
+) -> Response {
+    let resp = match (id, Manifest::open(&state.index_dir)) {
+        (Err(e), _) => api_error(e.status(), &e.body_text()),
+        (_, Err(e)) => api_failure(e),
+        (Ok(axum::extract::Path(id)), Ok(manifest)) => {
+            match super::catalog::collection(&state, &manifest, &id) {
+                Some(record) => Json(record).into_response(),
+                None => api_not_found("collection not found"),
+            }
+        }
+    };
+    with_public_cors(&state, resp)
+}
+
+/// An `/api/` path that no route matches: answered in the API's shape rather
+/// than as an empty `404`, so a client on another site can read why.
+pub(super) async fn api_no_route(State(state): State<Arc<AppState>>) -> Response {
+    with_public_cors(&state, api_not_found("no such route"))
+}
+
+/// A `404` for the read-only API. English and untranslated, like the rest of
+/// the API, so a client can match on it.
+pub(super) fn api_not_found(message: &str) -> Response {
+    api_error(StatusCode::NOT_FOUND, message)
+}
+
+/// An error from the read-only API, as `{"error": message}`.
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+/// A `500` for the read-only API. As [`error_response`], the cause goes to the
+/// log under the request's id and the answer quotes only the id, since the
+/// cause can name the server's directories.
+pub(super) fn api_failure(e: anyhow::Error) -> Response {
+    tracing::error!("{e:#}");
+    let mut body = serde_json::json!({ "error": "internal error" });
+    if let Some(id) = request_id() {
+        body["reference"] = id.into();
+    }
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
+/// Let any site read `resp` on a server (`AppState::public_cors`). The records
+/// hold only what the public pages show.
+pub(super) fn with_public_cors(state: &AppState, mut resp: Response) -> Response {
+    if let Some(origin) = state.public_cors() {
+        resp.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            axum::http::HeaderValue::from_static(origin),
+        );
+    }
+    resp
 }
 
 /// A `TextQuoteSelector` on the wire (used in both requests and responses).

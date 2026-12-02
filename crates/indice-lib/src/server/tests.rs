@@ -1027,6 +1027,11 @@ async fn pages_vary_on_accept_language() {
         format!("/files/{id}"),
         "/api/search?q=x".to_string(),
         "/api/annotations".to_string(),
+        "/api/".to_string(),
+        "/api/collections".to_string(),
+        "/api/collections/c".to_string(),
+        "/api/collections/nope".to_string(),
+        format!("/api/crawls/{id}"),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1049,6 +1054,9 @@ fn only_shared_answers_skip_the_readers_language() {
         "/crawl/abc/2025/https://example.org/pages"
     ));
     assert!(!same(&Method::POST, "/api/annotations"));
+    assert!(same(&Method::GET, "/api/collections"));
+    assert!(!same(&Method::POST, "/api/collections"));
+    assert!(!same(&Method::POST, "/api/crawls/abc/delete"));
     assert!(!same(&Method::GET, "/collection/c"));
 }
 
@@ -1285,6 +1293,7 @@ fn collection_with_members(n: usize, tag: &str) -> String {
         rights: None,
         subjects: vec![],
         meta: vec![],
+        status_counts: vec![],
         facets: vec![],
         members,
         crawl_months: vec![],
@@ -1765,24 +1774,24 @@ fn viewer_strings_cannot_fill_slots() {
 #[test]
 fn drafted_note_reads_as_a_sentence_in_italian() {
     use super::collection::drafted_note;
-    let drafted = |fields: &[&str]| crate::collections::Drafted {
+    let drafted = |fields: &[&str]| super::catalog::DraftedRecord {
         model: "m".into(),
         service: String::new(),
         fields: fields.iter().map(|f| f.to_string()).collect(),
-        at: String::new(),
+        reviewed_by: None,
     };
     let it = l10n("it");
     assert_eq!(
-        drafted_note(&it, &drafted(&[]), None),
+        drafted_note(&it, &drafted(&[])),
         "Bozza di alcuni campi generata con m."
     );
     assert_eq!(
-        drafted_note(&it, &drafted(&["description", "narrative", "dates"]), None),
+        drafted_note(&it, &drafted(&["description", "narrative", "dates"])),
         "Bozza di “descrizione”, “ambito e contenuto” e “date” generata con m."
     );
     // English opens with the list, capitalized.
     assert_eq!(
-        drafted_note(&l10n("en"), &drafted(&["narrative"]), None),
+        drafted_note(&l10n("en"), &drafted(&["narrative"])),
         "Narrative drafted with m."
     );
 }

@@ -27,74 +27,74 @@ pub(super) async fn collection_page(
         Ok(m) => m,
         Err(e) => return error_response(&l10n, e).into_response(),
     };
-    let Some(c) = manifest.collection_by_id(&id) else {
+    // Everything the page shows comes from the record
+    // `/api/collections/{id}` serves, so the two agree; the page adds
+    // formatting, translation, and the index's browse aids.
+    let Some(record) = super::catalog::collection(&state, &manifest, &id) else {
         return not_found(&l10n, "error-collection-not-found");
     };
-    let members: Vec<&Wacz> = manifest.members_of(&id).collect();
-
-    // Aggregates derived from members.
-    let total_size: u64 = members.iter().map(|w| w.file_size).sum();
-    let software = collection_software(&members);
+    let local = |url: &str| on_site(&state, url);
     let chrome = chrome(&state, &headers);
     let l10n = &chrome.l10n;
-    let range = members_capture_range(l10n, &members);
 
     let mut meta = Vec::new();
-    if let Some(cur) = &c.curator {
+    if let Some(cur) = &record.finding_aid.curator {
         meta.push(views::MetaRow::new(&l10n.tr("meta-curator"), cur.clone()));
     }
     meta.push(views::MetaRow::new(
         &l10n.tr("meta-crawls"),
-        l10n.number(members.len() as u64),
+        l10n.number(record.crawl_count as u64),
     ));
     meta.push(views::MetaRow::new(
         &l10n.tr("meta-size"),
-        l10n.size(total_size),
+        l10n.size(record.total_size_bytes),
     ));
-    if !software.is_empty() {
+    if !record.software.is_empty() {
         meta.push(views::MetaRow::new(
             &l10n.tr("meta-software"),
-            software.join(", "),
+            record.software.join(", "),
         ));
     }
-    if let Some(r) = &range {
-        meta.push(views::MetaRow::new(
-            &l10n.tr("meta-capture-dates"),
-            r.clone(),
-        ));
+    if let Some(r) = date_span(
+        l10n,
+        record.capture_start.as_deref(),
+        record.capture_end.as_deref(),
+    ) {
+        meta.push(views::MetaRow::new(&l10n.tr("meta-capture-dates"), r));
     }
-    if let Some(q) = capture_quality(l10n, &merged_status_counts(&members)) {
+    if let Some(q) = capture_quality(l10n, &record.status_counts) {
         meta.push(views::MetaRow::new(&l10n.tr("meta-capture-quality"), q));
     }
     meta.push(views::MetaRow::new(
         &l10n.tr("meta-created"),
-        day_in_words(l10n, &c.created),
+        day_in_words(l10n, &record.created),
     ));
-    // Custody, resolved to a display name through the roster — this page is
-    // public, so the stored SubjectId must not be printed.
-    if let Some(subject) = &c.created_by {
-        let name = state
-            .users
-            .current()
-            .resolve(subject.clone())
-            .display_name()
-            .to_string();
-        meta.push(views::MetaRow::new(&l10n.tr("meta-created-by"), name));
+    if let Some(name) = &record.created_by {
+        meta.push(views::MetaRow::new(
+            &l10n.tr("meta-created-by"),
+            name.clone(),
+        ));
     }
 
-    // Newest first. A crawl with no recorded date sorts last.
-    let mut newest_first = members.clone();
-    newest_first.sort_by(|a, b| b.capture_start.cmp(&a.capture_start));
-    let member_items: Vec<views::MemberItem> = newest_first
+    // The crawls by id, for each one's name in the page's language: looked
+    // up once, since a collection can hold thousands of crawls.
+    let members: HashMap<&str, &Wacz> = manifest
+        .members_of(&id)
+        .map(|w| (w.id.as_str(), w))
+        .collect();
+    let member_items: Vec<views::MemberItem> = record
+        .crawls
         .iter()
         .map(|w| views::MemberItem {
             id: w.id.clone(),
-            name: w.display_name_in(l10n),
+            name: members
+                .get(w.id.as_str())
+                .map_or_else(|| w.name.clone(), |c| c.display_name_in(l10n)),
             when: w.capture_start.as_deref().and_then(|ts| l10n.long_date(ts)),
-            present: w.is_present(&state.home),
-            remote: w.source.is_remote(),
-            provenance: provenance_summary(l10n, w),
-            thumb: thumb_href(&state.home, &state.index_dir, &w.collection, &w.id),
+            present: w.present,
+            remote: w.remote,
+            provenance: provenance_summary(l10n, w.page_count, &w.software),
+            thumb: w.thumbnail_url.as_deref().map(local),
         })
         .collect();
 
@@ -113,28 +113,18 @@ pub(super) async fn collection_page(
     let can_delete =
         resolve_caller(&state, &headers).is_some_and(|(p, _)| p.role().can_administer());
     // Built before the page takes `chrome`, whose language it is worded in.
-    let drafted_note = c.drafted.as_ref().map(|d| {
-        // Reviewed by whoever last saved the finding aid, resolved through
-        // the roster: this page is public, so never the stored identity.
-        let reviewer = c.updated_by.as_ref().map(|s| {
-            state
-                .users
-                .current()
-                .resolve(s.clone())
-                .display_name()
-                .to_string()
-        });
-        drafted_note(l10n, d, reviewer.as_deref())
-    });
+    let drafted_note = record.drafted.as_ref().map(|d| drafted_note(l10n, d));
+    let fa = &record.finding_aid;
     let page = views::CollectionPage {
-        name: c.name.clone(),
-        description: c.description.clone(),
-        narrative: c.narrative.as_deref().map(crate::markdown::render),
-        creator: c.creator.clone(),
-        dates: c.dates.clone(),
-        rights: c.rights.clone(),
-        subjects: c.subjects.clone(),
+        name: record.name.clone(),
+        description: record.description.clone(),
+        narrative: fa.narrative.as_deref().map(crate::markdown::render),
+        creator: fa.creator.clone(),
+        dates: fa.dates.clone(),
+        rights: fa.rights.clone(),
+        subjects: fa.subjects.clone(),
         meta,
+        status_counts: record.status_counts.iter().map(|(k, v)| (*k, *v)).collect(),
         facets,
         members: member_items,
         // From the index, like the search timeline, so each bar counts what
@@ -154,24 +144,18 @@ pub(super) async fn collection_page(
             },
             |_| false,
         ),
-        replay_href: collection_replay_href(&id, collection_default_page(&members)),
+        replay_href: record.replay_url.as_deref().map(local),
         id: id.clone(),
         can_delete,
         chrome,
-        annotation_count: annotations::load(&state.home, &c.id)
-            .map(|v| v.len())
-            .unwrap_or(0),
+        annotation_count: record.annotation_count,
         drafted_note,
     };
     views::collection(&page).into_response()
 }
 
 /// "Description and subjects drafted with M (S), reviewed by R."
-pub(super) fn drafted_note(
-    l10n: &crate::i18n::L10n,
-    d: &crate::collections::Drafted,
-    reviewer: Option<&str>,
-) -> String {
+pub(super) fn drafted_note(l10n: &crate::i18n::L10n, d: &super::catalog::DraftedRecord) -> String {
     let names: Vec<String> = d
         .fields
         .iter()
@@ -207,7 +191,7 @@ pub(super) fn drafted_note(
         ("model", FluentArg::Str(&d.model)),
         ("service", FluentArg::Str(&service)),
     ];
-    match reviewer {
+    match d.reviewed_by.as_deref() {
         Some(r) => {
             args.push(("reviewer", FluentArg::Str(r)));
             l10n.tr_args("drafted-note-reviewed", &args)

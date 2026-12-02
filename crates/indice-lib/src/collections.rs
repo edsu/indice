@@ -124,30 +124,6 @@ impl Source {
         }
     }
 
-    /// Where the WACZ lives, said for a reader rather than as the stored
-    /// location string (`browsertrix-public|host|org|…`, which [`location`]
-    /// gives and the manifest keeps).
-    ///
-    /// [`location`]: Source::location
-    pub fn describe(&self, l10n: &crate::i18n::L10n) -> String {
-        use crate::i18n::FluentArg::Str;
-        match self {
-            Source::File(p) => l10n.tr_args(
-                "source-describe-file",
-                &[("path", Str(&p.to_string_lossy()))],
-            ),
-            Source::Url(u) => l10n.tr_args("source-describe-url", &[("url", Str(u))]),
-            Source::Browsertrix { host, resource, .. } => l10n.tr_args(
-                "source-describe-browsertrix",
-                &[("host", Str(host_of(host))), ("file", Str(resource))],
-            ),
-            Source::BrowsertrixPublic { host, resource, .. } => l10n.tr_args(
-                "source-describe-browsertrix-public",
-                &[("host", Str(host_of(host))), ("file", Str(resource))],
-            ),
-        }
-    }
-
     /// Build a File source for an absolute path, stored relative to `home` when
     /// the path is under it (so the home folder is portable), else absolute.
     pub fn for_file(abs: &Path, home: &Path) -> Source {
@@ -182,7 +158,7 @@ impl From<Source> for String {
 }
 
 /// The host part of a URL, or the string as given if it has none.
-fn host_of(url: &str) -> &str {
+pub(crate) fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     rest.split('/').next().unwrap_or(rest)
 }
@@ -1731,19 +1707,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_source_is_described_for_a_reader() {
-        let en = crate::i18n::L10n::default();
-        let s = Source::parse("browsertrix-public|https://app.browsertrix.com|org|coll|2025.wacz");
-        assert_eq!(
-            s.describe(&en),
-            "Browsertrix public collection (app.browsertrix.com), file 2025.wacz"
-        );
-        assert_eq!(
-            Source::parse("archive/c/a.wacz").describe(&en),
-            "Stored in this archive: archive/c/a.wacz"
-        );
-    }
     use tempfile::TempDir;
 
     #[test]

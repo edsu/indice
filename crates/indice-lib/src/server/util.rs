@@ -299,19 +299,25 @@ pub(super) async fn assign_request_id(
     REQUEST_ID.scope(id, next.run(req)).await
 }
 
+/// The id of the request being served, for an answer to quote; `None`
+/// outside a request.
+pub(super) fn request_id() -> Option<String> {
+    REQUEST_ID.try_with(|id| id.to_string()).ok()
+}
+
 /// `message`, with the request's reference when there is one, as a sentence.
 /// The reference is an id to quote, not words, so only the frame around it is
 /// translated.
 pub(super) fn with_reference(l10n: &L10n, message: &str) -> String {
-    match REQUEST_ID.try_with(|id| *id) {
-        Ok(id) => l10n.tr_args(
+    match request_id() {
+        Some(id) => l10n.tr_args(
             "error-reference",
             &[
                 ("message", FluentArg::Str(message)),
-                ("id", FluentArg::Str(&id.to_string())),
+                ("id", FluentArg::Str(&id)),
             ],
         ),
-        Err(_) => l10n.tr_args(
+        None => l10n.tr_args(
             "error-no-reference",
             &[("message", FluentArg::Str(message))],
         ),
@@ -500,11 +506,6 @@ pub(super) fn date_span(l10n: &L10n, start: Option<&str>, end: Option<&str>) -> 
     }
 }
 
-/// When a crawl's captures were made, or `None` when none were recorded.
-pub(super) fn capture_range(l10n: &L10n, c: &Wacz) -> Option<String> {
-    date_span(l10n, c.capture_start.as_deref(), c.capture_end.as_deref())
-}
-
 /// A compact "capture quality" summary of an HTTP status histogram: total
 /// captures, the share that succeeded (2xx/3xx), and the notable failing codes.
 /// The derived DACS Appraisal signal — surfaces the 404/403/504 "absences" that
@@ -614,26 +615,23 @@ pub(super) fn collection_software(members: &[&Wacz]) -> Vec<String> {
     out
 }
 
-/// The capture date range spanning a collection's member WACZs.
-pub(super) fn members_capture_range(l10n: &L10n, members: &[&Wacz]) -> Option<String> {
-    let start = members.iter().filter_map(|w| w.capture_start.clone()).min();
-    let end = members.iter().filter_map(|w| w.capture_end.clone()).max();
-    date_span(l10n, start.as_deref(), end.as_deref())
-}
-
 /// A one-sentence provenance summary for a collection's list of crawls: "38
 /// pages, by Browsertrix-Crawler 1.4.2." The list shows each crawl's date
 /// above it, so the sentence leaves it out. `None` when nothing is known. The
 /// view escapes it.
-pub(super) fn provenance_summary(l10n: &L10n, c: &Wacz) -> Option<String> {
+pub(super) fn provenance_summary(
+    l10n: &L10n,
+    page_count: Option<u64>,
+    software: &[String],
+) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(n) = c.page_count {
+    if let Some(n) = page_count {
         parts.push(counted_message(l10n, "crawl-summary-pages", n));
     }
-    if !c.software.is_empty() {
+    if !software.is_empty() {
         parts.push(l10n.tr_args(
             "crawl-summary-by",
-            &[("software", FluentArg::Str(&list_and(l10n, &c.software)))],
+            &[("software", FluentArg::Str(&list_and(l10n, software)))],
         ));
     }
     let mut sentence = parts.join(", ");
@@ -667,6 +665,15 @@ pub(super) fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// A `catalog` record's absolute `url` as the path a page links to: the pages link
+/// within their own site, and the records carry the origin for a client that
+/// is elsewhere.
+pub(super) fn on_site(state: &AppState, url: &str) -> String {
+    url.strip_prefix(state.origin.as_str())
+        .unwrap_or(url)
+        .to_string()
 }
 
 pub(super) fn url_encode(s: &str) -> String {

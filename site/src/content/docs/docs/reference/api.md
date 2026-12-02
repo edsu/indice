@@ -1,13 +1,210 @@
 ---
 title: REST API
-description: The read-only JSON search API, the health check, and the machine-readable endpoints indice serves for replay.
+description: The read-only JSON API for the instance, its collections and crawls, search, the health check, and the machine-readable endpoints indice serves for replay.
 ---
 
-`indice serve` exposes a small HTTP API alongside the human-facing pages. The base URL is wherever you serve (default `http://127.0.0.1:8080`); behind a reverse proxy everything sits under whatever path you mount it at.
+`indice serve` exposes a small HTTP API alongside the human-facing pages. The base URL is wherever you serve (default `http://127.0.0.1:8080`).
 
 :::note
 indice is alpha software, so these endpoints may still change. The read-only endpoints below are the stable, public surface; the management write API (see the end) is an internal detail of the workroom UI.
 :::
+
+## The read-only records
+
+Four routes describe what an instance holds: the instance itself, its collections, one collection, and one crawl. Each record holds what the matching page shows a visitor, no more and no less, so a script reading the JSON learns what a person reading the pages would.
+
+- **Paths are unversioned.** `GET /api/` reports `api_version`, now `1`. Adding a field doesn't change it; removing or renaming one does.
+- **A field with no value is left out**, never `null`.
+- **Timestamps are ISO 8601** (`2021-04-17T15:55:39Z`). Capture times are converted from the archive's 14-digit form. Dates a WACZ records about itself (`crawled`, `wacz_modified`) are given as it records them, which is normally ISO 8601 too. Sizes are in bytes and hashes are given in full.
+- **Every URL is absolute**: the site's URL (`--site-url`) on a server, `http://localhost:` and its port on a workstation.
+- **Who added a crawl or created a collection** is their display name from `users.yaml`. For someone with no name there, it is the part of their login before the `@`, never the whole address.
+- **A crawl stored in this archive** is named by its file name, never its path on the server.
+- **A crawl note and a collection's narrative** are Markdown, as the curator wrote them. A page escapes any raw HTML in them and drops images and links that are not `http`, `https` or `mailto`, so a client that renders them should do the same.
+- **Errors** are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, `{"error": "no such route"}` with a `404` for any other path under `/api/`, a `400` for an id that can't be decoded, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
+- **On a server**, every answer carries `Access-Control-Allow-Origin: *`, so a page on another site can read it. A workstation sends no such header, so its archive stays private to the machine.
+
+`/api/search` predates these conventions: it sends `null` for an absent field and 14-digit timestamps (`20250802185600`).
+
+## `GET /api/`
+
+The instance: its name, its version, how much it holds, and where the other routes are. `GET /api` answers the same.
+
+```sh
+curl 'https://archive.example.org/api/'
+```
+
+```json
+{
+  "name": "indice",
+  "indice_version": "0.6.5",
+  "api_version": 1,
+  "collection_count": 1,
+  "crawl_count": 2,
+  "capabilities": ["search"],
+  "base_url": "https://archive.example.org",
+  "endpoints": {
+    "collections": "https://archive.example.org/api/collections",
+    "search": "https://archive.example.org/api/search"
+  }
+}
+```
+
+- `name`: the site's name (`site.name` in `config.yaml`), else `indice`.
+- `capabilities`: what the instance serves beyond these records.
+- `base_url`: the URL every other URL in the API starts with.
+
+## `GET /api/collections`
+
+Every collection, as the homepage's cards show them.
+
+```sh
+curl 'https://archive.example.org/api/collections'
+```
+
+```json
+{
+  "collections": [
+    {
+      "id": "example-collection",
+      "name": "Example Collection",
+      "crawl_count": 2,
+      "capture_start": "2021-04-17T15:55:39Z",
+      "capture_end": "2026-06-09T21:34:16Z",
+      "has_local": true,
+      "has_remote": false,
+      "url": "https://archive.example.org/collection/example-collection",
+      "api_url": "https://archive.example.org/api/collections/example-collection",
+      "replay_url": "https://archive.example.org/collection/example-collection/20260609213406/https://arcg.is/1zLCSC4",
+      "thumbnail_url": "https://archive.example.org/thumb/7ab2f65e"
+    }
+  ]
+}
+```
+
+- `id`: the collection's slug; `description`: its short abstract, when it has one.
+- `capture_start`, `capture_end`: the earliest and latest captures across its crawls.
+- `has_local`, `has_remote`: whether any crawl is stored in this archive, and whether any is fetched from a remote host. Both are `true` for a mixed collection.
+- `url`: its page; `api_url`: its record; `replay_url`: where replay of the whole collection opens; `thumbnail_url`: its representative image.
+
+The `POST` to this path, which creates a collection, is part of the [management write API](#management-write-api).
+
+## `GET /api/collections/{id}`
+
+One collection, as its page shows it, with its crawls newest first.
+
+```sh
+curl 'https://archive.example.org/api/collections/example-collection'
+```
+
+**Response** (abbreviated to one crawl):
+
+```json
+{
+  "id": "example-collection",
+  "name": "Example Collection",
+  "finding_aid": { "dates": "2026" },
+  "crawl_count": 2,
+  "total_size_bytes": 5954906,
+  "software": [
+    "Browsertrix-Crawler 1.13.0 (with warcio.js 2.4.9)",
+    "Webrecorder ArchiveWeb.page 0.6.1 (via warcio.js 1.4.3)"
+  ],
+  "capture_start": "2021-04-17T15:55:39Z",
+  "capture_end": "2026-06-09T21:34:16Z",
+  "status_counts": { "200": 460, "301": 1 },
+  "created": "2026-12-01T20:27:11Z",
+  "annotation_count": 0,
+  "crawls": [
+    {
+      "id": "dec0c0d4",
+      "name": "GitHub Bitcoin Mining",
+      "capture_start": "2021-04-17T15:55:39Z",
+      "present": true,
+      "remote": false,
+      "page_count": 15,
+      "software": ["Webrecorder ArchiveWeb.page 0.6.1 (via warcio.js 1.4.3)"],
+      "url": "https://archive.example.org/crawl/dec0c0d4",
+      "api_url": "https://archive.example.org/api/crawls/dec0c0d4",
+      "thumbnail_url": "https://archive.example.org/thumb/dec0c0d4"
+    }
+  ],
+  "url": "https://archive.example.org/collection/example-collection",
+  "api_url": "https://archive.example.org/api/collections/example-collection",
+  "replay_url": "https://archive.example.org/collection/example-collection/20260609213406/https://arcg.is/1zLCSC4",
+  "thumbnail_url": "https://archive.example.org/thumb/7ab2f65e"
+}
+```
+
+- `finding_aid`: the curator's description, with any of `narrative` (Markdown), `curator`, `creator`, `dates`, `rights` and `subjects`.
+- `software`: every tool that produced one of its crawls, without repeats.
+- `status_counts`: how many captures got each HTTP status, summed across its crawls.
+- `created`: when the collection was created; `created_by`: who created it, by display name.
+- `drafted`: present when a language model drafted part of the finding aid, with the `model`, the `service`, the `fields` it drafted, and `reviewed_by`, the display name of whoever last saved the finding aid.
+- `annotation_count`: how many [notes](/docs/guides/annotations/) the collection holds.
+- `crawls[]`: each crawl's `id`, `name`, `capture_start` (its first capture), `present` (whether its WACZ can be read now), `remote`, `page_count`, `software`, and the URLs of its page, its record and its thumbnail.
+
+## `GET /api/crawls/{id}`
+
+One crawl, as its page shows it.
+
+```sh
+curl 'https://archive.example.org/api/crawls/dec0c0d4'
+```
+
+**Response** (abbreviated to one seed page):
+
+```json
+{
+  "id": "dec0c0d4",
+  "name": "GitHub Bitcoin Mining",
+  "collection": {
+    "id": "example-collection",
+    "name": "Example Collection",
+    "url": "https://archive.example.org/collection/example-collection",
+    "api_url": "https://archive.example.org/api/collections/example-collection"
+  },
+  "seed_pages": [
+    {
+      "url": "https://github.com/DocNow/hydrator/pull/78/files",
+      "title": "Demo title Add files via upload by AmazoneyBobuxey · Pull Request #78 · DocNow/hydrator · GitHub",
+      "timestamp": "2021-04-17T15:56:42.809Z",
+      "replay_url": "https://archive.example.org/crawl/dec0c0d4/20210417155642/https://github.com/DocNow/hydrator/pull/78/files"
+    }
+  ],
+  "provenance": {
+    "software": ["Webrecorder ArchiveWeb.page 0.6.1 (via warcio.js 1.4.3)"],
+    "is_part_of": "GitHub Bitcoin Mining",
+    "page_count": 15
+  },
+  "status_counts": { "200": 235 },
+  "source": { "kind": "file", "file": "github-bitcoin-mining.wacz" },
+  "size_bytes": 1221010,
+  "sha256": "39f27fff55765580f9ae935b2fa43e5ada724dc56aec1a7e719736d1663d7168",
+  "crawled": "2021-04-17T16:05:57Z",
+  "indexed": "2026-12-01T20:27:11Z",
+  "capture_start": "2021-04-17T15:55:39Z",
+  "capture_end": "2021-04-17T16:05:57Z",
+  "present": true,
+  "remote": false,
+  "url": "https://archive.example.org/crawl/dec0c0d4",
+  "api_url": "https://archive.example.org/api/crawls/dec0c0d4",
+  "replay_url": "https://archive.example.org/crawl/dec0c0d4/20210417155642/https://github.com/DocNow/hydrator/pull/78/files",
+  "thumbnail_url": "https://archive.example.org/thumb/dec0c0d4"
+}
+```
+
+- `name`: the crawl's name as stored. A crawl named only by its tool's identifier is shown on its page by when it ran, with this name beside it.
+- `description`, `note`: the crawl's description, and the curator's note on it in Markdown.
+- `collection`: the collection it belongs to. Absent if that collection no longer exists.
+- `seed_pages[]`: the pages the crawl started from, each with its `url`, `title`, `timestamp`, and `replay_url`. A seed page whose URL can't be replayed has no `replay_url`.
+- `provenance`: how the crawl was produced, with any of `software`, `operator`, `user_agent`, `robots`, `hostname`, `is_part_of`, `conforms_to`, `keywords`, `licenses`, `page_count`, `nested_waczs` (for a WACZ bundling others, how many), `wacz_modified`, and for an imported crawl `browsertrix` (`host`, `item_id`, `review_rating` from 1 to 5) or `archive_it` (`host`, `collection_title`, `crawl_id`, `warc_count`).
+- `status_counts`: how many captures got each HTTP status.
+- `source`: where the WACZ lives. `kind` is `file` (stored in this archive, with its `file` name), `url` (fetched from `url`, shown without any `user:pass@` or query string, so a password or presigned signature in it stays out), or `browsertrix` or `browsertrix-public` (streamed from a Browsertrix `host`, given without its scheme, with the resource's `file` name).
+- `size_bytes`, `sha256`: the WACZ's size and hash. `crawled`: when the crawl ran; `indexed`: when this archive indexed it.
+- `capture_start`, `capture_end`: its earliest and latest captures.
+- `present`: whether its WACZ can be read now; `remote`: whether it is fetched from a remote host at replay time.
+- `added_by`: who added it to the archive, by display name.
+- `replay_url`: where replay opens, on its first seed page that can be replayed.
 
 ## `GET /api/search`
 

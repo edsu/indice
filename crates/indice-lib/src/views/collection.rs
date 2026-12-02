@@ -38,6 +38,8 @@ pub struct CollectionPage {
     /// Derived/technical aggregates (Crawls / Size / Software / Capture dates /
     /// Created).
     pub meta: Vec<MetaRow>,
+    /// Every status code the collection's crawls recorded, summed, by code.
+    pub status_counts: Vec<(u16, u64)>,
     pub facets: Vec<FacetSection>,
     /// The member crawls, newest first.
     pub members: Vec<MemberItem>,
@@ -193,6 +195,7 @@ pub fn collection(p: &CollectionPage) -> Markup {
         }
 
         @if !p.meta.is_empty() { (meta_table(&p.meta)) }
+        (status_codes(&p.status_counts, l10n))
         (facet_browse(&p.facets, l10n))
         h2 { (t("collection-crawls-heading")) }
         // When this collection was crawled, then its crawls, newest first: a
