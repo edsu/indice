@@ -1750,3 +1750,85 @@ fn utf8_prefix_cuts_on_a_character_boundary() {
     // Bytes that aren't UTF-8 lose at most three.
     assert_eq!(utf8_prefix(&[0x80; 10], 8).len(), 5);
 }
+
+/// A page at `url` in crawl `crawl` of collection `coll`, captured at `ts`.
+fn capture<'a>(url: &'a str, ts: &'a str, crawl: &'a str, coll: &'a str) -> Page<'a> {
+    Page {
+        url,
+        timestamp: ts,
+        title: "T",
+        body: "b",
+        crawl_id: crawl,
+        crawl_name: crawl,
+        collection: coll,
+        status: Some(200),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn captures_finds_one_url_in_every_crawl() {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    idx.index_page(&capture("https://ex.test/a", "20240101000000", "c1", "one"))
+        .unwrap();
+    idx.index_page(&capture("https://ex.test/a", "20250101000000", "c2", "two"))
+        .unwrap();
+    idx.index_page(&capture("https://ex.test/b", "20250101000000", "c2", "two"))
+        .unwrap();
+    idx.commit().unwrap();
+    let hits = idx.captures("https://ex.test/a").unwrap();
+    let mut crawls: Vec<_> = hits.iter().map(|h| h.crawl_id.as_str()).collect();
+    crawls.sort();
+    assert_eq!(crawls, ["c1", "c2"]);
+    assert!(hits.iter().all(|h| h.url == "https://ex.test/a"));
+    assert!(hits.iter().all(|h| h.status == Some(200) && h.title == "T"));
+}
+
+#[test]
+fn captures_match_the_stored_url_exactly() {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    idx.index_page(&capture("https://ex.test/a", "20240101000000", "c1", "one"))
+        .unwrap();
+    idx.commit().unwrap();
+    for other in [
+        "http://ex.test/a",
+        "https://ex.test/a/",
+        "https://EX.test/a",
+    ] {
+        assert!(idx.captures(other).unwrap().is_empty(), "{other}");
+    }
+}
+
+#[test]
+fn captures_are_pages_only() {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    idx.index_page(&capture("https://ex.test/a", "20240101000000", "c1", "one"))
+        .unwrap();
+    idx.index_annotation(
+        "urn:indice:annotation:aaa",
+        "one",
+        "https://ex.test/a",
+        "20240101000000",
+        "grace",
+        "a note",
+    )
+    .unwrap();
+    idx.commit().unwrap();
+    assert_eq!(idx.captures("https://ex.test/a").unwrap().len(), 1);
+}
+
+#[test]
+fn captures_returns_every_match() {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    let stamps: Vec<String> = (0..1500).map(|i| format!("2024{:010}", i)).collect();
+    for ts in &stamps {
+        idx.index_page(&capture("https://ex.test/a", ts, "c1", "one"))
+            .unwrap();
+    }
+    idx.commit().unwrap();
+    assert_eq!(idx.captures("https://ex.test/a").unwrap().len(), 1500);
+}
