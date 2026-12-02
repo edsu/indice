@@ -190,7 +190,9 @@ async fn an_unknown_curator_is_still_not_shown_by_identity() {
     let (status, json, body) =
         get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(json["added_by"].is_string());
+    // The roster's fallback for someone it doesn't list: the login's local
+    // part, never the whole address.
+    assert_eq!(json["added_by"], "gone");
     assert!(!body.contains("gone@x.edu"), "{body}");
 }
 
@@ -257,6 +259,12 @@ async fn a_seed_page_that_cannot_replay_is_still_listed() {
         .expect("the unreplayable seed is listed");
     assert_eq!(seed["timestamp"], "2024-01-01T00:00:00Z");
     assert!(seed.get("replay_url").is_none(), "{seed}");
+    // The page lists it too, unlinked.
+    let (_, _, html) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+    assert!(
+        html.contains("Unreplayable"),
+        "the page drops the seed page"
+    );
 }
 
 #[tokio::test]
@@ -566,4 +574,65 @@ async fn the_instance_describes_itself() {
     }
     let (_, headers, _) = get(public_router(tmp.path()), "/api/").await;
     assert_eq!(headers["access-control-allow-origin"], "*");
+}
+
+/// A Browsertrix or Archive-It crawl's record and page name its host, its
+/// archived item and the resource, as the page always has, and nothing else
+/// the import stored: not the org, the Browsertrix collection, the resource
+/// hash, or the Archive-It collection id.
+#[tokio::test]
+async fn an_imported_crawl_shows_nothing_its_page_hides() {
+    use indice_lib::collections::{ArchiveItRef, BrowsertrixRef, Source};
+    let hidden = ["ORG-SECRET", "BTCOLL-SECRET", "HASH-SECRET", "98765"];
+    for source in [
+        Source::Browsertrix {
+            host: "https://bx.example.org".to_string(),
+            org: "ORG-SECRET".to_string(),
+            item: "ITEM-1".to_string(),
+            resource: "crawl.wacz".to_string(),
+        },
+        Source::BrowsertrixPublic {
+            host: "https://bx.example.org".to_string(),
+            org: "ORG-SECRET".to_string(),
+            collection: "BTCOLL-SECRET".to_string(),
+            resource: "crawl.wacz".to_string(),
+        },
+    ] {
+        let (tmp, coll) = home_with_collection();
+        let id = a_wacz_id(tmp.path());
+        edit_crawl(tmp.path(), &id, |w| {
+            w.source = source;
+            w.browsertrix = Some(BrowsertrixRef {
+                host: "https://bx.example.org".to_string(),
+                item_id: "ITEM-1".to_string(),
+                resource_hash: "sha256:HASH-SECRET".to_string(),
+                review_status: Some(2),
+            });
+            w.archive_it = Some(ArchiveItRef {
+                host: "https://partner.archive-it.org".to_string(),
+                collection_id: 98765,
+                crawl_id: 4242,
+                warc_count: 3,
+                collection_title: "Partner Collection".to_string(),
+            });
+        });
+        let (status, json, crawl) =
+            get_json(public_router(tmp.path()), &format!("/api/crawls/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["source"]["host"], "bx.example.org");
+        assert_eq!(json["source"]["file"], "crawl.wacz");
+        assert_eq!(json["provenance"]["browsertrix"]["item_id"], "ITEM-1");
+        assert_eq!(json["provenance"]["archive_it"]["crawl_id"], 4242);
+        let (_, _, collection) = get(
+            public_router(tmp.path()),
+            &format!("/api/collections/{coll}"),
+        )
+        .await;
+        let (_, _, page) = get(public_router(tmp.path()), &format!("/crawl/{id}")).await;
+        for body in [&crawl, &collection, &page] {
+            for secret in hidden {
+                assert!(!body.contains(secret), "{secret} shown: {body}");
+            }
+        }
+    }
 }

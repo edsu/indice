@@ -6,7 +6,9 @@ use super::*;
 
 /// A seed page listed on a crawl detail page.
 pub struct PageItem {
-    pub href: String,
+    /// Where it replays; `None` for a URL that cannot form a replay link,
+    /// which is listed unlinked.
+    pub href: Option<String>,
     pub title: String,
     pub url: String,
 }
@@ -118,7 +120,7 @@ pub fn crawl(p: &CrawlPage) -> Markup {
             ul.pages {
                 @for pg in &p.pages {
                     li {
-                        a href=(pg.href) { (pg.title) }
+                        @if let Some(href) = &pg.href { a href=(href) { (pg.title) } } @else { (pg.title) }
                         div.result-url { (pg.url) }
                     }
                 }

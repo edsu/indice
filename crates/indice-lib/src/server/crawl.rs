@@ -41,16 +41,14 @@ pub(super) async fn crawl_page(
         .map(|col| (col.id.clone(), col.name.clone()));
 
     // Each seed page replays at its own address; one that cannot form a
-    // replay link has nothing to open, so the list leaves it out.
+    // replay link is still listed, unlinked, as the JSON lists it.
     let pages: Vec<views::PageItem> = record
         .seed_pages
         .iter()
-        .filter_map(|p| {
-            Some(views::PageItem {
-                href: local(p.replay_url.as_deref()?),
-                title: p.title.clone().unwrap_or_else(|| p.url.clone()),
-                url: p.url.clone(),
-            })
+        .map(|p| views::PageItem {
+            href: p.replay_url.as_deref().map(local),
+            title: p.title.clone().unwrap_or_else(|| p.url.clone()),
+            url: p.url.clone(),
         })
         .collect();
 
