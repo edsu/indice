@@ -3,7 +3,7 @@ title: REST API
 description: The read-only JSON API for the instance, its collections and crawls, search, the health check, and the machine-readable endpoints indice serves for replay.
 ---
 
-`indice serve` exposes a small HTTP API alongside the human-facing pages. The base URL is wherever you serve (default `http://127.0.0.1:8080`); behind a reverse proxy everything sits under whatever path you mount it at.
+`indice serve` exposes a small HTTP API alongside the human-facing pages. The base URL is wherever you serve (default `http://127.0.0.1:8080`).
 
 :::note
 indice is alpha software, so these endpoints may still change. The read-only endpoints below are the stable, public surface; the management write API (see the end) is an internal detail of the workroom UI.
@@ -15,12 +15,12 @@ Four routes describe what an instance holds: the instance itself, its collection
 
 - **Paths are unversioned.** `GET /api/` reports `api_version`, now `1`. Adding a field doesn't change it; removing or renaming one does.
 - **A field with no value is left out**, never `null`.
-- **Timestamps are ISO 8601 in UTC** (`2021-04-17T15:55:39Z`). Sizes are in bytes and hashes are given in full.
+- **Timestamps are ISO 8601** (`2021-04-17T15:55:39Z`). Capture times are converted from the archive's 14-digit form. Dates a WACZ records about itself (`crawled`, `wacz_modified`) are given as it records them, which is normally ISO 8601 too. Sizes are in bytes and hashes are given in full.
 - **Every URL is absolute**: the site's URL (`--site-url`) on a server, `http://localhost:` and its port on a workstation.
-- **Who added a crawl or created a collection** is their display name from `users.yaml`, never their login.
+- **Who added a crawl or created a collection** is their display name from `users.yaml`. For someone with no name there, it is the part of their login before the `@`, never the whole address.
 - **A crawl stored in this archive** is named by its file name, never its path on the server.
-- **A crawl note and a collection's narrative** are Markdown, as the curator wrote them.
-- **Errors** are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
+- **A crawl note and a collection's narrative** are Markdown, as the curator wrote them. A page escapes any raw HTML in them and drops images and links that are not `http`, `https` or `mailto`, so a client that renders them should do the same.
+- **Errors** for a record are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
 - **On a server**, every answer carries `Access-Control-Allow-Origin: *`, so a page on another site can read it. A workstation sends no such header, so its archive stays private to the machine.
 
 `/api/search` predates these conventions: it sends `null` for an absent field and 14-digit timestamps (`20250802185600`).
