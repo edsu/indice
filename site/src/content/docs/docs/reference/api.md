@@ -40,7 +40,7 @@ curl 'https://archive.example.org/api/'
   "api_version": 1,
   "collection_count": 1,
   "crawl_count": 2,
-  "capabilities": ["search"],
+  "capabilities": ["search", "resolve"],
   "base_url": "https://archive.example.org",
   "endpoints": {
     "collections": "https://archive.example.org/api/collections",

@@ -290,7 +290,7 @@ pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord 
         api_version: 1,
         collection_count: manifest.collections.len(),
         crawl_count: manifest.waczs.len(),
-        capabilities: vec!["search"],
+        capabilities: vec!["search", "resolve"],
         base_url: origin.clone(),
         endpoints: Endpoints {
             collections: format!("{origin}/api/collections"),

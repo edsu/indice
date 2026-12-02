@@ -560,7 +560,10 @@ async fn the_instance_describes_itself() {
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(json["name"], "indice");
         assert_eq!(json["api_version"], 1);
-        assert_eq!(json["capabilities"], serde_json::json!(["search"]));
+        assert_eq!(
+            json["capabilities"],
+            serde_json::json!(["search", "resolve"])
+        );
         assert_eq!(json["indice_version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(json["collection_count"], 1);
         assert_eq!(json["crawl_count"], 2);
