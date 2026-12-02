@@ -76,13 +76,19 @@ pub(super) async fn collection_page(
         ));
     }
 
+    // The crawls by id, for each one's name in the page's language: looked
+    // up once, since a collection can hold thousands of crawls.
+    let members: HashMap<&str, &Wacz> = manifest
+        .members_of(&id)
+        .map(|w| (w.id.as_str(), w))
+        .collect();
     let member_items: Vec<views::MemberItem> = record
         .crawls
         .iter()
         .map(|w| views::MemberItem {
             id: w.id.clone(),
-            name: manifest
-                .wacz_by_id(&w.id)
+            name: members
+                .get(w.id.as_str())
                 .map_or_else(|| w.name.clone(), |c| c.display_name_in(l10n)),
             when: w.capture_start.as_deref().and_then(|ts| l10n.long_date(ts)),
             present: w.present,
