@@ -209,7 +209,7 @@ curl 'https://archive.example.org/api/crawls/dec0c0d4'
 
 ## `GET /api/resolve`
 
-Every capture of one URL, across all of the instance's crawls.
+The captures of one URL, across all of the instance's crawls: one from each crawl file that holds it. A WACZ that captured the URL more than once is listed once, at its latest capture of the page.
 
 ```sh
 curl 'https://archive.example.org/api/resolve?url=https://arcg.is/1zLCSC4&limit=1'
@@ -242,11 +242,11 @@ curl 'https://archive.example.org/api/resolve?url=https://arcg.is/1zLCSC4&limit=
 }
 ```
 
-- `url` (required): the URL to look up, percent-encoded if it holds `&`, `#` or spaces. It matches only the exact URL a crawl recorded: `http://` and `https://`, a trailing slash, `www.` and letter case all make a different URL. A client holding one form and finding nothing can try another.
+- `url` (required): the URL to look up, percent-encoded as a query value. The query is form-decoded, so an unencoded `+` reads as a space and `%20` as a space too: send `+` as `%2B`, `%` as `%25`, and `&`, `#` and spaces encoded as well. It matches only the exact URL a crawl recorded: `http://` and `https://`, a trailing slash, `www.` and letter case all make a different URL. A client holding one form and finding nothing can try another.
 - `datetime`: sort the captures nearest this time first, the earlier of two as near as each other first. It takes an ISO 8601 time (`2025-04-01T12:00:00Z`), a date (`2025-04-01`), or Wayback-style digits in whole fields, from a year (`2025`) to the second (`20250401120000`), each meaning the start of that period. Without it, the oldest capture comes first. It changes the order, never which captures are included.
 - `limit`: how many captures to list, 100 if not given and at most 1000. `total` counts all of them.
 - Captures made at the same second are ordered by crawl id, so the same question gets the same answer.
-- Each capture has its `url`, `timestamp`, `status` (the HTTP status the crawl recorded, left out when it recorded none), `title`, the `crawl` and `collection` it belongs to with their pages (`url`) and records (`api_url`), and the `replay_url` that opens it in the reading room.
+- Each capture has its `url`, `timestamp`, `status` (the HTTP status the crawl recorded, left out when it recorded none), `title`, the `crawl` and `collection` it belongs to with their pages (`url`) and records (`api_url`), and the `replay_url` that opens it in the reading room, left out for a URL replay can't open (one that isn't `http` or `https`).
 - A URL with no captures is a `200` with `total` `0` and an empty `captures` list. A missing `url`, or a `datetime` or `limit` that can't be read, is a `400`.
 
 It looks among the pages indice indexed for search: HTML and PDF responses with a body, and the text Browsertrix records of each page it loaded, under the address it was asked to load. So a Browsertrix seed that redirected is found under the address it was given, as above, with no `status`. A redirect, image, script or stylesheet with nothing else stored under its URL is not found.

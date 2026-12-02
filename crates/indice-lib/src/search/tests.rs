@@ -1824,10 +1824,17 @@ fn captures_are_pages_only() {
 fn captures_returns_every_match() {
     let tmp = TempDir::new().unwrap();
     let mut idx = SearchIndex::open(tmp.path()).unwrap();
-    let stamps: Vec<String> = (0..1500).map(|i| format!("2024{:010}", i)).collect();
-    for ts in &stamps {
-        idx.index_page(&capture("https://ex.test/a", ts, "c1", "one"))
-            .unwrap();
+    // One page document per URL per crawl, as ingest writes them: 1,500
+    // crawls that each captured the URL.
+    let crawls: Vec<String> = (0..1500).map(|i| format!("c{i}")).collect();
+    for crawl in &crawls {
+        idx.index_page(&capture(
+            "https://ex.test/a",
+            "20240101000000",
+            crawl,
+            "one",
+        ))
+        .unwrap();
     }
     idx.commit().unwrap();
     assert_eq!(idx.captures("https://ex.test/a").unwrap().len(), 1500);

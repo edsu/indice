@@ -1920,18 +1920,18 @@ fn captures_order_oldest_first_or_nearest() {
         ]
     };
     let mut hits = fresh();
-    catalog::order(&mut hits, None);
+    catalog::order(&mut hits, None, |h| h);
     assert_eq!(stamps(&hits), ["2020", "2022", "2024"]);
     let mut hits = fresh();
-    catalog::order(&mut hits, Some(datetime!(2023-07-01 00:00:00 UTC)));
+    catalog::order(&mut hits, Some(datetime!(2023-07-01 00:00:00 UTC)), |h| h);
     assert_eq!(stamps(&hits), ["2024", "2022", "2020"]);
     // 2021-01-01 is 366 days after 2020-01-01 and 365 before 2022-01-01.
     let mut hits = fresh();
-    catalog::order(&mut hits, Some(datetime!(2021-01-01 00:00:00 UTC)));
+    catalog::order(&mut hits, Some(datetime!(2021-01-01 00:00:00 UTC)), |h| h);
     assert_eq!(stamps(&hits), ["2022", "2020", "2024"]);
     // Equidistant: the earlier capture first.
     let mut hits = fresh();
-    catalog::order(&mut hits, Some(datetime!(2023-01-01 00:00:00 UTC)));
+    catalog::order(&mut hits, Some(datetime!(2023-01-01 00:00:00 UTC)), |h| h);
     assert_eq!(stamps(&hits), ["2022", "2024", "2020"]);
 }
 
@@ -1947,7 +1947,7 @@ fn captures_at_the_same_time_are_ordered_by_crawl() {
     };
     for near in [None, Some(datetime!(2025-01-01 00:00:00 UTC))] {
         let mut hits = vec![hit("b"), hit("c"), hit("a")];
-        catalog::order(&mut hits, near);
+        catalog::order(&mut hits, near, |h| h);
         let crawls: Vec<_> = hits.iter().map(|h| h.crawl_id.as_str()).collect();
         assert_eq!(crawls, ["a", "b", "c"], "{near:?}");
     }

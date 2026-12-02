@@ -911,3 +911,54 @@ async fn a_capture_whose_crawl_is_gone_is_not_counted() {
     assert_eq!(json["total"], 1, "{json}");
     assert_eq!(json["captures"][0]["collection"]["name"], "Test Collection");
 }
+
+/// Add a page document for `url` to crawl `id`, as ingest would for a page the
+/// fixtures don't hold.
+fn index_extra_page(home: &Path, id: &str, url: &str) {
+    let mut idx = indice_lib::search::SearchIndex::open(&home.join("index/full_text")).unwrap();
+    idx.index_page(&indice_lib::search::Page {
+        url,
+        timestamp: "20240101000000",
+        title: "Extra",
+        body: "extra",
+        crawl_id: id,
+        crawl_name: "a",
+        collection: "test-collection",
+        ..Default::default()
+    })
+    .unwrap();
+    idx.commit().unwrap();
+}
+
+#[tokio::test]
+async fn a_url_holding_plus_and_percent_is_matched_once_encoded() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let stored = "https://ex.test/s?q=a+b&r=%20c#top";
+    index_extra_page(tmp.path(), &id, stored);
+    let (_, json, _) = get_json(public_router(tmp.path()), &resolve_uri(stored, "")).await;
+    assert_eq!(json["total"], 1, "{json}");
+    assert_eq!(json["captures"][0]["url"], stored);
+    // Sent raw, `+` reads as a space and `%20` as one, so it is another URL.
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        "/api/resolve?url=https://ex.test/s?q=a+b",
+    )
+    .await;
+    assert_eq!(json["total"], 0, "{json}");
+}
+
+#[tokio::test]
+async fn a_capture_replay_cannot_open_is_listed_without_a_replay_url() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    index_extra_page(tmp.path(), &id, "ftp://ex.test/file.pdf");
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        &resolve_uri("ftp://ex.test/file.pdf", ""),
+    )
+    .await;
+    assert_eq!(json["total"], 1, "{json}");
+    assert!(json["captures"][0].get("replay_url").is_none(), "{json}");
+    assert!(!has_null(&json), "{json}");
+}

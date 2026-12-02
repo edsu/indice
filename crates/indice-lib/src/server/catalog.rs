@@ -633,46 +633,50 @@ pub(super) struct CrawlRef {
 
 /// The captures of `url` among `hits` (from `SearchIndex::captures`): oldest
 /// first, or nearest `near`, at most `limit` of them. The resolver Memento's
-/// TimeMap and TimeGate, and MCP's `resolve_url`, are built on. A hit whose
-/// crawl or collection the manifest no longer holds (the index and the
-/// manifest out of step) is left out, and not counted.
+/// TimeMap and TimeGate, and MCP's `resolve_url`, are built on. The index
+/// keeps one page document per URL per WACZ, so this is one capture per crawl
+/// file, at the latest page capture of it. A hit whose crawl or collection the
+/// manifest no longer holds (the index and the manifest out of step) is left
+/// out, and not counted.
 pub(super) fn resolve(
     state: &AppState,
     manifest: &Manifest,
     url: &str,
-    mut hits: Vec<CaptureHit>,
+    hits: Vec<CaptureHit>,
     near: Option<OffsetDateTime>,
     limit: usize,
 ) -> CaptureList {
     let origin = &state.origin;
     let waczs: HashMap<&str, &Wacz> = manifest.waczs.iter().map(|w| (w.id.as_str(), w)).collect();
-    let owner = |h: &CaptureHit| {
-        let w = *waczs.get(h.crawl_id.as_str())?;
-        Some((w, manifest.collection_by_id(&w.collection)?))
-    };
-    hits.retain(|h| owner(h).is_some());
-    let total = hits.len();
-    order(&mut hits, near);
-    let captures = hits
+    // A hit whose crawl or collection the manifest no longer holds is dropped
+    // before counting, so `total` is what a client can follow.
+    let mut owned: Vec<_> = hits
+        .into_iter()
+        .filter_map(|h| {
+            let w = *waczs.get(h.crawl_id.as_str())?;
+            let col = manifest.collection_by_id(&w.collection)?;
+            Some((h, w, col))
+        })
+        .collect();
+    let total = owned.len();
+    order(&mut owned, near, |(h, _, _)| h);
+    let captures = owned
         .into_iter()
         .take(limit)
-        .filter_map(|h| {
-            let (w, col) = owner(&h)?;
-            Some(CaptureRecord {
-                timestamp: ts_to_iso(&h.timestamp),
-                status: h.status,
-                title: non_empty(&h.title),
-                crawl: CrawlRef {
-                    id: w.id.clone(),
-                    name: w.name.clone(),
-                    url: format!("{origin}/crawl/{}", url_encode(&w.id)),
-                    api_url: format!("{origin}/api/crawls/{}", url_encode(&w.id)),
-                },
-                collection: collection_ref(state, col.id.as_ref(), &col.name),
-                replay_url: replay_href(ReplayScope::Crawl(&w.id), &h.timestamp, &h.url)
-                    .map(|href| format!("{origin}{href}")),
-                url: h.url,
-            })
+        .map(|(h, w, col)| CaptureRecord {
+            timestamp: ts_to_iso(&h.timestamp),
+            status: h.status,
+            title: non_empty(&h.title),
+            crawl: CrawlRef {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                url: format!("{origin}/crawl/{}", url_encode(&w.id)),
+                api_url: format!("{origin}/api/crawls/{}", url_encode(&w.id)),
+            },
+            collection: collection_ref(state, col.id.as_ref(), &col.name),
+            replay_url: replay_href(ReplayScope::Crawl(&w.id), &h.timestamp, &h.url)
+                .map(|href| format!("{origin}{href}")),
+            url: h.url,
         })
         .collect();
     CaptureList {
@@ -682,14 +686,23 @@ pub(super) fn resolve(
     }
 }
 
-/// Oldest first, or with `near`, nearest it first, the earlier of two
-/// captures as near as each other first. A timestamp that isn't a date sorts
-/// last. Captures made at the same second go by crawl id, so the order is the
-/// same on every request: the index hands its matches back in no fixed order.
-pub(super) fn order(hits: &mut [CaptureHit], near: Option<OffsetDateTime>) {
+/// Oldest first by `hit(item)`'s 14-digit timestamp, or with `near`, nearest
+/// it first, the earlier of two as near as each other first, and a timestamp
+/// that isn't a date last. Captures made at the same second go by crawl id, so
+/// the order is the same on every request: the index hands its matches back in
+/// no fixed order.
+pub(super) fn order<T>(
+    items: &mut [T],
+    near: Option<OffsetDateTime>,
+    hit: impl Fn(&T) -> &CaptureHit,
+) {
     match near {
-        None => hits.sort_by(|a, b| (&a.timestamp, &a.crawl_id).cmp(&(&b.timestamp, &b.crawl_id))),
-        Some(near) => hits.sort_by_cached_key(|h| {
+        None => items.sort_by(|a, b| {
+            let (a, b) = (hit(a), hit(b));
+            (&a.timestamp, &a.crawl_id).cmp(&(&b.timestamp, &b.crawl_id))
+        }),
+        Some(near) => items.sort_by_cached_key(|item| {
+            let h = hit(item);
             let away = digits_datetime(&h.timestamp).map(|at| (at - near).abs());
             (
                 away.unwrap_or(time::Duration::MAX),
