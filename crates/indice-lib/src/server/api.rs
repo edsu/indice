@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::rejection::PathRejection;
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -135,6 +135,55 @@ pub(super) async fn collection_api(
         }
     };
     with_public_cors(&state, resp)
+}
+
+#[derive(Deserialize)]
+pub(super) struct ResolveParams {
+    #[serde(default)]
+    url: String,
+    datetime: Option<String>,
+    limit: Option<usize>,
+}
+
+/// `GET /api/resolve?url=`: every capture of one exact URL, across the
+/// instance's crawls.
+pub(super) async fn resolve_api(
+    State(state): State<Arc<AppState>>,
+    params: Result<Query<ResolveParams>, QueryRejection>,
+) -> Response {
+    let resp = resolve_answer(&state, params).await;
+    with_public_cors(&state, resp)
+}
+
+async fn resolve_answer(
+    state: &AppState,
+    params: Result<Query<ResolveParams>, QueryRejection>,
+) -> Response {
+    let Query(p) = match params {
+        Ok(p) => p,
+        Err(e) => return api_error(e.status(), &e.body_text()),
+    };
+    if p.url.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "url is required");
+    }
+    let near = match p.datetime.as_deref().map(super::catalog::parse_datetime) {
+        None => None,
+        Some(Some(at)) => Some(at),
+        Some(None) => return api_error(StatusCode::BAD_REQUEST, "datetime is not a date"),
+    };
+    let limit = p.limit.unwrap_or(100).min(1000);
+    let url = p.url.clone();
+    let hits = match state.read_index(move |s| s.captures(&url)).await {
+        Ok(hits) => hits,
+        Err(e) => return api_failure(e),
+    };
+    match Manifest::open(&state.index_dir) {
+        Err(e) => api_failure(e),
+        Ok(manifest) => Json(super::catalog::resolve(
+            state, &manifest, &p.url, hits, near, limit,
+        ))
+        .into_response(),
+    }
 }
 
 /// An `/api/` path that no route matches: answered in the API's shape rather

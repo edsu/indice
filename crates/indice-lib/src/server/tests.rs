@@ -1032,6 +1032,7 @@ async fn pages_vary_on_accept_language() {
         "/api/collections/c".to_string(),
         "/api/collections/nope".to_string(),
         format!("/api/crawls/{id}"),
+        "/api/resolve?url=https://ex.test/".to_string(),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1861,4 +1862,75 @@ async fn a_search_the_index_cannot_run_is_the_readers_mistake() {
         let (status, _, body) = get_with(&app, path, Some("en")).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
+}
+
+#[test]
+fn a_datetime_is_read_in_each_form_the_resolver_takes() {
+    use time::macros::datetime;
+    let parse = catalog::parse_datetime;
+    assert_eq!(
+        parse("2024-05-06T07:08:09Z"),
+        Some(datetime!(2024-05-06 07:08:09 UTC))
+    );
+    assert_eq!(
+        parse("2024-05-06"),
+        Some(datetime!(2024-05-06 00:00:00 UTC))
+    );
+    assert_eq!(
+        parse("20240506070809"),
+        Some(datetime!(2024-05-06 07:08:09 UTC))
+    );
+    assert_eq!(parse("202405"), Some(datetime!(2024-05-01 00:00:00 UTC)));
+    assert_eq!(parse("2024"), Some(datetime!(2024-01-01 00:00:00 UTC)));
+    for bad in [
+        "",
+        "soon",
+        "202",
+        "202405060708091",
+        "2024-13-01",
+        "20241301",
+        "99999999999999",
+        "2024-02-30",
+        "20240506250000",
+    ] {
+        assert_eq!(parse(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn captures_order_oldest_first_or_nearest() {
+    use time::macros::datetime;
+    let hit = |ts: &str| crate::search::CaptureHit {
+        url: "https://ex.test/".to_string(),
+        timestamp: ts.to_string(),
+        title: String::new(),
+        status: None,
+        crawl_id: ts.to_string(),
+    };
+    let stamps = |hits: &[crate::search::CaptureHit]| {
+        hits.iter()
+            .map(|h| h.timestamp[..4].to_string())
+            .collect::<Vec<_>>()
+    };
+    let fresh = || {
+        vec![
+            hit("20220101000000"),
+            hit("20240101000000"),
+            hit("20200101000000"),
+        ]
+    };
+    let mut hits = fresh();
+    catalog::order(&mut hits, None);
+    assert_eq!(stamps(&hits), ["2020", "2022", "2024"]);
+    let mut hits = fresh();
+    catalog::order(&mut hits, Some(datetime!(2023-07-01 00:00:00 UTC)));
+    assert_eq!(stamps(&hits), ["2024", "2022", "2020"]);
+    // 2021-01-01 is 366 days after 2020-01-01 and 365 before 2022-01-01.
+    let mut hits = fresh();
+    catalog::order(&mut hits, Some(datetime!(2021-01-01 00:00:00 UTC)));
+    assert_eq!(stamps(&hits), ["2022", "2020", "2024"]);
+    // Equidistant: the earlier capture first.
+    let mut hits = fresh();
+    catalog::order(&mut hits, Some(datetime!(2023-01-01 00:00:00 UTC)));
+    assert_eq!(stamps(&hits), ["2022", "2024", "2020"]);
 }

@@ -11,12 +11,14 @@
 //! Values are raw: sizes in bytes, timestamps in ISO 8601, a crawl note in its
 //! Markdown source. A field with no value is left out rather than `null`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
+use time::OffsetDateTime;
 
 use crate::collections::{host_of, Collection, Manifest, Source, Wacz};
 use crate::identity::SubjectId;
+use crate::search::CaptureHit;
 
 use super::*;
 
@@ -277,6 +279,7 @@ pub(super) struct InstanceRecord {
 pub(super) struct Endpoints {
     pub collections: String,
     pub search: String,
+    pub resolve: String,
 }
 
 pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord {
@@ -292,6 +295,7 @@ pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord 
         endpoints: Endpoints {
             collections: format!("{origin}/api/collections"),
             search: format!("{origin}/api/search"),
+            resolve: format!("{origin}/api/resolve"),
         },
     }
 }
@@ -592,4 +596,134 @@ fn source_record(source: &Source) -> SourceRecord {
 
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
+}
+
+/// The captures of one URL, as `GET /api/resolve` sends them.
+#[derive(Serialize)]
+pub(super) struct CaptureList {
+    pub url: String,
+    /// Every capture the instance holds, however many `captures` lists.
+    pub total: usize,
+    pub captures: Vec<CaptureRecord>,
+}
+
+/// One capture of a URL: when, in which crawl, and where it replays.
+#[derive(Serialize)]
+pub(super) struct CaptureRecord {
+    pub url: String,
+    pub timestamp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub crawl: CrawlRef,
+    pub collection: CollectionRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_url: Option<String>,
+}
+
+/// The crawl a capture belongs to.
+#[derive(Serialize)]
+pub(super) struct CrawlRef {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub api_url: String,
+}
+
+/// The captures of `url` among `hits` (from `SearchIndex::captures`): oldest
+/// first, or nearest `near`, at most `limit` of them. The resolver Memento's
+/// TimeMap and TimeGate, and MCP's `resolve_url`, are built on. A hit whose
+/// crawl or collection the manifest no longer holds (the index and the
+/// manifest out of step) is left out, and not counted.
+pub(super) fn resolve(
+    state: &AppState,
+    manifest: &Manifest,
+    url: &str,
+    mut hits: Vec<CaptureHit>,
+    near: Option<OffsetDateTime>,
+    limit: usize,
+) -> CaptureList {
+    let origin = &state.origin;
+    let waczs: HashMap<&str, &Wacz> = manifest.waczs.iter().map(|w| (w.id.as_str(), w)).collect();
+    let owner = |h: &CaptureHit| {
+        let w = *waczs.get(h.crawl_id.as_str())?;
+        Some((w, manifest.collection_by_id(&w.collection)?))
+    };
+    hits.retain(|h| owner(h).is_some());
+    let total = hits.len();
+    order(&mut hits, near);
+    let captures = hits
+        .into_iter()
+        .take(limit)
+        .filter_map(|h| {
+            let (w, col) = owner(&h)?;
+            Some(CaptureRecord {
+                timestamp: ts_to_iso(&h.timestamp),
+                status: h.status,
+                title: non_empty(&h.title),
+                crawl: CrawlRef {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    url: format!("{origin}/crawl/{}", url_encode(&w.id)),
+                    api_url: format!("{origin}/api/crawls/{}", url_encode(&w.id)),
+                },
+                collection: collection_ref(state, col.id.as_ref(), &col.name),
+                replay_url: replay_href(ReplayScope::Crawl(&w.id), &h.timestamp, &h.url)
+                    .map(|href| format!("{origin}{href}")),
+                url: h.url,
+            })
+        })
+        .collect();
+    CaptureList {
+        url: url.to_string(),
+        total,
+        captures,
+    }
+}
+
+/// Oldest first, or with `near`, nearest it first, the earlier of two
+/// captures as near as each other first. A timestamp that isn't a date sorts
+/// last.
+pub(super) fn order(hits: &mut [CaptureHit], near: Option<OffsetDateTime>) {
+    match near {
+        None => hits.sort_by(|a, b| a.timestamp.cmp(&b.timestamp)),
+        Some(near) => hits.sort_by_cached_key(|h| {
+            let away = digits_datetime(&h.timestamp).map(|at| (at - near).abs());
+            (away.unwrap_or(time::Duration::MAX), h.timestamp.clone())
+        }),
+    }
+}
+
+/// A `datetime=` for the resolver: RFC 3339, an ISO date (`2025-04-01`), or
+/// Wayback-style digits, 4 to 14 of them in whole fields (`2025`, `202504`,
+/// …), the rest filled from the start of that period. `None` for anything
+/// else, or for a date or time that doesn't exist.
+pub(super) fn parse_datetime(s: &str) -> Option<OffsetDateTime> {
+    if let Some(at) = crate::timestamp::parse(s) {
+        return Some(at);
+    }
+    let b = s.as_bytes();
+    let digits = if b.len() == 10 && b[4] == b'-' && b[7] == b'-' {
+        s.replace('-', "")
+    } else {
+        s.to_string()
+    };
+    if !matches!(digits.len(), 4 | 6 | 8 | 10 | 12 | 14) {
+        return None;
+    }
+    digits_datetime(&format!("{digits}{}", &"00000101000000"[digits.len()..]))
+}
+
+/// A 14-digit timestamp as a time, or `None` if it isn't one.
+fn digits_datetime(ts: &str) -> Option<OffsetDateTime> {
+    if ts.len() != 14 || !ts.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| ts[r].parse::<u8>().ok();
+    let year = ts[0..4].parse::<i32>().ok()?;
+    let month = time::Month::try_from(n(4..6)?).ok()?;
+    let date = time::Date::from_calendar_date(year, month, n(6..8)?).ok()?;
+    let at = time::Time::from_hms(n(8..10)?, n(10..12)?, n(12..14)?).ok()?;
+    Some(date.with_time(at).assume_utc())
 }

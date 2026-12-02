@@ -832,6 +832,7 @@ fn build_routers(
         .route("/api/collections", get(collections_api))
         .route("/api/collections/{id}", get(collection_api))
         .route("/api/crawls/{id}", get(crawl_api))
+        .route("/api/resolve", get(resolve_api))
         // Any other `/api/` GET: a JSON 404, as the routes above answer.
         .route("/api/{*rest}", get(api_no_route))
         // Public read of page annotations (display is public; writes are gated below).
