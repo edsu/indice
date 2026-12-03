@@ -12,6 +12,19 @@ pub struct PageHit {
     pub crawl_id: String,
 }
 
+/// One capture of a URL from [`SearchIndex::captures`]: a page document, in
+/// any collection.
+#[derive(Debug, Clone)]
+pub struct CaptureHit {
+    pub url: String,
+    /// 14-digit capture timestamp as stored.
+    pub timestamp: String,
+    pub title: String,
+    /// The HTTP status the crawl recorded, if it recorded one.
+    pub status: Option<u16>,
+    pub crawl_id: String,
+}
+
 /// Which pages [`SearchIndex::pages`] looks among: what one multi-WACZ replay
 /// was given to replay.
 #[derive(Debug, Clone, Copy)]

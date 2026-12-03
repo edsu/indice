@@ -5,7 +5,7 @@
 use anyhow::Result;
 use std::ops::Bound;
 use tantivy::aggregation::{AggContextParams, AggregationCollector};
-use tantivy::collector::{Count, TopDocs};
+use tantivy::collector::{Count, DocSetCollector, TopDocs};
 use tantivy::query::{BooleanQuery, Occur, Query, QueryParser, RangeQuery, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::snippet::SnippetGenerator;
@@ -541,5 +541,40 @@ impl SearchIndex {
             });
         }
         Ok((total, hits))
+    }
+
+    /// Every capture of `url` across the instance: the page documents whose
+    /// stored URL is exactly `url`, in no order and not capped, since a caller
+    /// ordering by nearness to a time has to see all of them. The URL is
+    /// matched as the crawler recorded it, so `http://` and `https://`, or a
+    /// trailing slash, are different URLs.
+    pub fn captures(&self, url: &str) -> Result<Vec<CaptureHit>> {
+        let schema = self.index.schema();
+        let field = |name| schema.get_field(name).unwrap();
+        let (url_f, ts_f, title_f) = (field(FIELD_URL), field(FIELD_TS), field(FIELD_TITLE));
+        let (crawl_id_f, status_f) = (field(FIELD_CRAWL_ID), field(FIELD_STATUS));
+        let term = |f, text: &str| -> Box<dyn Query> {
+            Box::new(TermQuery::new(
+                Term::from_field_text(f, text),
+                IndexRecordOption::Basic,
+            ))
+        };
+        let query = BooleanQuery::new(vec![
+            (Occur::Must, term(url_f, url)),
+            (Occur::Must, term(field(FIELD_DOC_TYPE), "page")),
+        ]);
+        let searcher = self.reader()?.searcher();
+        let mut hits = Vec::new();
+        for addr in searcher.search(&query, &DocSetCollector)? {
+            let doc: TantivyDocument = searcher.doc(addr)?;
+            hits.push(CaptureHit {
+                url: get_text(&doc, url_f),
+                timestamp: get_text(&doc, ts_f),
+                title: get_text(&doc, title_f),
+                status: get_u64(&doc, status_f).and_then(|s| u16::try_from(s).ok()),
+                crawl_id: get_text(&doc, crawl_id_f),
+            });
+        }
+        Ok(hits)
     }
 }

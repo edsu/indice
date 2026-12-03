@@ -11,7 +11,7 @@ indice is alpha software, so these endpoints may still change. The read-only end
 
 ## The read-only records
 
-Four routes describe what an instance holds: the instance itself, its collections, one collection, and one crawl. Each record holds what the matching page shows a visitor, no more and no less, so a script reading the JSON learns what a person reading the pages would.
+Four routes describe what an instance holds: the instance itself, its collections, one collection, and one crawl. Each record holds what the matching page shows a visitor, no more and no less, so a script reading the JSON learns what a person reading the pages would. A fifth, `GET /api/resolve`, finds one URL's captures among them. All five follow these conventions:
 
 - **Paths are unversioned.** `GET /api/` reports `api_version`, now `1`. Adding a field doesn't change it; removing or renaming one does.
 - **A field with no value is left out**, never `null`.
@@ -20,7 +20,7 @@ Four routes describe what an instance holds: the instance itself, its collection
 - **Who added a crawl or created a collection** is their display name from `users.yaml`. For someone with no name there, it is the part of their login before the `@`, never the whole address.
 - **A crawl stored in this archive** is named by its file name, never its path on the server.
 - **A crawl note and a collection's narrative** are Markdown, as the curator wrote them. A page escapes any raw HTML in them and drops images and links that are not `http`, `https` or `mailto`, so a client that renders them should do the same.
-- **Errors** are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, `{"error": "no such route"}` with a `404` for any other path under `/api/`, a `400` for an id that can't be decoded, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
+- **Errors** are JSON: `{"error": "crawl not found"}` with a `404` for an unknown id, `{"error": "no such route"}` with a `404` for any other path under `/api/`, a `400` for an id that can't be decoded or a query `/api/resolve` can't read, and `{"error": "internal error", "reference": "…"}` with a `500`. The reference is the request id the server logged the cause under. Messages are in English, so a client can match on them.
 - **On a server**, every answer carries `Access-Control-Allow-Origin: *`, so a page on another site can read it. A workstation sends no such header, so its archive stays private to the machine.
 
 `/api/search` predates these conventions: it sends `null` for an absent field and 14-digit timestamps (`20250802185600`).
@@ -40,11 +40,12 @@ curl 'https://archive.example.org/api/'
   "api_version": 1,
   "collection_count": 1,
   "crawl_count": 2,
-  "capabilities": ["search"],
+  "capabilities": ["search", "resolve"],
   "base_url": "https://archive.example.org",
   "endpoints": {
     "collections": "https://archive.example.org/api/collections",
-    "search": "https://archive.example.org/api/search"
+    "search": "https://archive.example.org/api/search",
+    "resolve": "https://archive.example.org/api/resolve"
   }
 }
 ```
@@ -205,6 +206,50 @@ curl 'https://archive.example.org/api/crawls/dec0c0d4'
 - `present`: whether its WACZ can be read now; `remote`: whether it is fetched from a remote host at replay time.
 - `added_by`: who added it to the archive, by display name.
 - `replay_url`: where replay opens, on its first seed page that can be replayed.
+
+## `GET /api/resolve`
+
+The captures of one URL, across all of the instance's crawls: one from each crawl file that holds it. A WACZ that captured the URL more than once is listed once, at its latest capture of the page.
+
+```sh
+curl 'https://archive.example.org/api/resolve?url=https://arcg.is/1zLCSC4&limit=1'
+```
+
+```json
+{
+  "url": "https://arcg.is/1zLCSC4",
+  "total": 2,
+  "captures": [
+    {
+      "url": "https://arcg.is/1zLCSC4",
+      "timestamp": "2026-06-09T21:34:16Z",
+      "title": "2Tone: The Sound of Britain",
+      "crawl": {
+        "id": "5b865f64",
+        "name": "a-may",
+        "url": "https://archive.example.org/crawl/5b865f64",
+        "api_url": "https://archive.example.org/api/crawls/5b865f64"
+      },
+      "collection": {
+        "id": "second-collection",
+        "name": "Second Collection",
+        "url": "https://archive.example.org/collection/second-collection",
+        "api_url": "https://archive.example.org/api/collections/second-collection"
+      },
+      "replay_url": "https://archive.example.org/crawl/5b865f64/20260609213416/https://arcg.is/1zLCSC4"
+    }
+  ]
+}
+```
+
+- `url` (required): the URL to look up, percent-encoded as a query value. The query is form-decoded, so an unencoded `+` reads as a space and `%20` as a space too: send `+` as `%2B`, `%` as `%25`, and `&`, `#` and spaces encoded as well. It matches only the exact URL a crawl recorded: `http://` and `https://`, a trailing slash, `www.` and letter case all make a different URL. A client holding one form and finding nothing can try another.
+- `datetime`: sort the captures nearest this time first, the earlier of two as near as each other first. It takes an ISO 8601 time (`2025-04-01T12:00:00Z`), a date (`2025-04-01`), or Wayback-style digits in whole fields, from a year (`2025`) to the second (`20250401120000`), each meaning the start of that period. Without it, the oldest capture comes first. It changes the order, never which captures are included.
+- `limit`: how many captures to list, 100 if not given and at most 1000. `total` counts all of them.
+- Captures made at the same second are ordered by crawl id, so the same question gets the same answer.
+- Each capture has its `url`, `timestamp`, `status` (the HTTP status the crawl recorded, left out when it recorded none), `title`, the `crawl` and `collection` it belongs to with their pages (`url`) and records (`api_url`), and the `replay_url` that opens it in the reading room, left out for a URL replay can't open (one that isn't `http` or `https`).
+- A URL with no captures is a `200` with `total` `0` and an empty `captures` list. A missing `url`, or a `datetime` or `limit` that can't be read, is a `400`.
+
+It looks among the pages indice indexed for search: HTML and PDF responses with a body, and the text Browsertrix records of each page it loaded, under the address it was asked to load. So a Browsertrix seed that redirected is found under the address it was given, as above, with no `status`. A redirect, image, script or stylesheet with nothing else stored under its URL is not found.
 
 ## `GET /api/search`
 

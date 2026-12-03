@@ -560,7 +560,10 @@ async fn the_instance_describes_itself() {
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(json["name"], "indice");
         assert_eq!(json["api_version"], 1);
-        assert_eq!(json["capabilities"], serde_json::json!(["search"]));
+        assert_eq!(
+            json["capabilities"],
+            serde_json::json!(["search", "resolve"])
+        );
         assert_eq!(json["indice_version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(json["collection_count"], 1);
         assert_eq!(json["crawl_count"], 2);
@@ -752,4 +755,213 @@ async fn an_api_path_no_route_matches_is_still_json() {
         assert!(json["error"].is_string(), "{uri}: {body}");
         assert!(headers.contains_key("access-control-allow-origin"), "{uri}");
     }
+}
+
+/// The page `a.wacz` holds, as the crawler recorded it. Its seed,
+/// `https://arcg.is/1zLCSC4`, redirected here.
+const STORY: &str = "https://storymaps.arcgis.com/stories/278e1b5c18a3474082e583e889705179";
+
+/// `home_with_collection`, plus a copy of `a.wacz` in a second collection: two
+/// crawls holding a capture of [`STORY`].
+fn home_with_two_captures() -> tempfile::TempDir {
+    let (tmp, _) = home_with_collection();
+    let copy = tempfile::TempDir::new().unwrap();
+    let other = copy.path().join("a-copy.wacz");
+    std::fs::copy(fixture("a.wacz"), &other).unwrap();
+    indice_lib::index::index_path(&other, tmp.path(), None, "Other Collection").unwrap();
+    tmp
+}
+
+fn resolve_uri(url: &str, extra: &str) -> String {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("url", url);
+    format!("/api/resolve?{}{extra}", q.finish())
+}
+
+#[tokio::test]
+async fn a_url_resolves_to_its_captures_in_every_crawl() {
+    let tmp = home_with_two_captures();
+    let (status, json, _) = get_json(public_router(tmp.path()), &resolve_uri(STORY, "")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["url"], STORY);
+    assert_eq!(json["total"], 2);
+    let captures = json["captures"].as_array().unwrap();
+    assert_eq!(captures.len(), 2);
+    let mut collections = Vec::new();
+    for c in captures {
+        assert_eq!(c["url"], STORY);
+        assert!(is_iso(&c["timestamp"]), "{c}");
+        assert_eq!(c["status"], 200);
+        let replay = c["replay_url"].as_str().unwrap();
+        assert!(replay.starts_with("http://indice.test/crawl/"), "{replay}");
+        for key in ["crawl", "collection"] {
+            let api = c[key]["api_url"].as_str().unwrap();
+            let path = api.strip_prefix("http://indice.test").unwrap();
+            let (status, record, _) = get_json(public_router(tmp.path()), path).await;
+            assert_eq!(status, StatusCode::OK, "{api}");
+            assert_eq!(record["id"], c[key]["id"]);
+            assert!(c[key]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("http://indice.test/"));
+        }
+        collections.push(c["collection"]["name"].as_str().unwrap().to_string());
+    }
+    collections.sort();
+    assert_eq!(collections, ["Other Collection", "Test Collection"]);
+    assert!(!has_null(&json), "{json}");
+}
+
+#[tokio::test]
+async fn a_datetime_in_each_form_is_accepted() {
+    let tmp = home_with_two_captures();
+    for dt in [
+        "2026-06-09T21:34:07Z",
+        "2026-06-09",
+        "20260609213407",
+        "2026",
+    ] {
+        let (status, json, _) = get_json(
+            public_router(tmp.path()),
+            &resolve_uri(STORY, &format!("&datetime={dt}")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{dt}: {json}");
+        assert_eq!(json["total"], 2, "{dt}");
+    }
+}
+
+#[tokio::test]
+async fn a_url_with_no_captures_is_an_empty_list() {
+    let tmp = home_with_two_captures();
+    let http = STORY.replacen("https://", "http://", 1);
+    for url in ["https://nothing.example/", http.as_str()] {
+        let (status, json, _) = get_json(public_router(tmp.path()), &resolve_uri(url, "")).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+        assert_eq!(json["url"], url);
+        assert_eq!(json["total"], 0, "{url}");
+        assert_eq!(json["captures"], serde_json::json!([]), "{url}");
+    }
+}
+
+#[tokio::test]
+async fn resolve_needs_a_url_and_a_real_datetime() {
+    let tmp = home_with_two_captures();
+    let story = resolve_uri(STORY, "");
+    for uri in [
+        "/api/resolve".to_string(),
+        "/api/resolve?url=".to_string(),
+        format!("{story}&datetime=2025-13-01"),
+        format!("{story}&datetime=99999999999999"),
+        format!("{story}&datetime=soon"),
+        format!("{story}&limit=many"),
+    ] {
+        let (status, headers, body) = get(public_router(tmp.path()), &uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(json["error"].is_string(), "{uri}: {body}");
+        assert!(headers.contains_key("access-control-allow-origin"), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn resolve_limits_but_counts_everything() {
+    let tmp = home_with_two_captures();
+    let (_, json, _) = get_json(public_router(tmp.path()), &resolve_uri(STORY, "&limit=1")).await;
+    assert_eq!(json["total"], 2);
+    assert_eq!(json["captures"].as_array().unwrap().len(), 1);
+    let (status, json, _) = get_json(
+        public_router(tmp.path()),
+        &resolve_uri(STORY, "&limit=5000"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["captures"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_instance_lists_resolve() {
+    let (tmp, _) = home_with_collection();
+    let (_, json, _) = get_json(public_router(tmp.path()), "/api/").await;
+    assert_eq!(
+        json["endpoints"]["resolve"],
+        "http://indice.test/api/resolve"
+    );
+}
+
+#[tokio::test]
+async fn a_server_lets_any_site_resolve_a_url() {
+    let tmp = home_with_two_captures();
+    let uri = resolve_uri(STORY, "");
+    let (_, headers, _) = get(public_router(tmp.path()), &uri).await;
+    assert_eq!(headers["access-control-allow-origin"], "*");
+    let (status, headers, _) = get(workstation_router(tmp.path()), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("access-control-allow-origin"));
+}
+
+#[tokio::test]
+async fn a_capture_whose_crawl_is_gone_is_not_counted() {
+    let tmp = home_with_two_captures();
+    // The index still holds the copy's pages; the manifest no longer lists it.
+    let mut manifest = Manifest::open(&tmp.path().join("index")).unwrap();
+    manifest
+        .waczs
+        .retain(|w| !w.source.location().ends_with("a-copy.wacz"));
+    manifest.save().unwrap();
+    let (status, json, _) = get_json(public_router(tmp.path()), &resolve_uri(STORY, "")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["total"], 1, "{json}");
+    assert_eq!(json["captures"][0]["collection"]["name"], "Test Collection");
+}
+
+/// Add a page document for `url` to crawl `id`, as ingest would for a page the
+/// fixtures don't hold.
+fn index_extra_page(home: &Path, id: &str, url: &str) {
+    let mut idx = indice_lib::search::SearchIndex::open(&home.join("index/full_text")).unwrap();
+    idx.index_page(&indice_lib::search::Page {
+        url,
+        timestamp: "20240101000000",
+        title: "Extra",
+        body: "extra",
+        crawl_id: id,
+        crawl_name: "a",
+        collection: "test-collection",
+        ..Default::default()
+    })
+    .unwrap();
+    idx.commit().unwrap();
+}
+
+#[tokio::test]
+async fn a_url_holding_plus_and_percent_is_matched_once_encoded() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    let stored = "https://ex.test/s?q=a+b&r=%20c#top";
+    index_extra_page(tmp.path(), &id, stored);
+    let (_, json, _) = get_json(public_router(tmp.path()), &resolve_uri(stored, "")).await;
+    assert_eq!(json["total"], 1, "{json}");
+    assert_eq!(json["captures"][0]["url"], stored);
+    // Sent raw, `+` reads as a space and `%20` as one, so it is another URL.
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        "/api/resolve?url=https://ex.test/s?q=a+b",
+    )
+    .await;
+    assert_eq!(json["total"], 0, "{json}");
+}
+
+#[tokio::test]
+async fn a_capture_replay_cannot_open_is_listed_without_a_replay_url() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    index_extra_page(tmp.path(), &id, "ftp://ex.test/file.pdf");
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        &resolve_uri("ftp://ex.test/file.pdf", ""),
+    )
+    .await;
+    assert_eq!(json["total"], 1, "{json}");
+    assert!(json["captures"][0].get("replay_url").is_none(), "{json}");
+    assert!(!has_null(&json), "{json}");
 }

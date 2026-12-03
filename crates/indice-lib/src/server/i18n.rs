@@ -57,13 +57,13 @@ pub(super) fn same_for_every_language(method: &Method, path: &str) -> bool {
         return matches!(*method, Method::GET | Method::HEAD);
     }
     // The read-only records: `/api/`, `/api/collections`,
-    // `/api/collections/{id}` and `/api/crawls/{id}`. A curator's
+    // `/api/collections/{id}`, `/api/crawls/{id}` and `/api/resolve`. A curator's
     // `POST /api/collections` and the deletes are the workroom's.
     if matches!(*method, Method::GET | Method::HEAD)
         && matches!(
             path.split('/').collect::<Vec<_>>()[..],
             ["", "api"]
-                | ["", "api", "" | "collections"]
+                | ["", "api", "" | "collections" | "resolve"]
                 | ["", "api", "collections" | "crawls", _]
         )
     {
