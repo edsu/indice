@@ -1,0 +1,333 @@
+//! Integration tests for Memento (RFC 7089): the TimeMaps and TimeGate under
+//! `/api/`, and the crawl replay page as a memento.
+//!
+//! The URL is the path's tail, matched exactly as `/api/resolve` matches it,
+//! so these tests send it raw rather than encoded.
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use indice_lib::collections::Manifest;
+use std::path::Path;
+use tower::ServiceExt; // for `oneshot`
+
+/// A server's router, as `tests/json_api.rs` builds it.
+fn public_router(home: &Path) -> axum::Router {
+    let roster = home.join("users.yaml");
+    if !roster.exists() {
+        std::fs::write(
+            &roster,
+            "users:\n  - id: curator@x.edu\n    role: curator\n",
+        )
+        .unwrap();
+    }
+    let mut config = indice_lib::server::ServerConfig::new(indice_lib::server::Access::proxy(
+        "X-Forwarded-Email",
+        "test-secret-not-sent",
+    ));
+    config.set_site_url("http://indice.test").unwrap();
+    indice_lib::server::router(home, config).unwrap()
+}
+
+/// A workstation's router: no forward auth, so no cross-site reads.
+fn workstation_router(home: &Path) -> axum::Router {
+    let config = indice_lib::server::ServerConfig::new(
+        indice_lib::server::Access::local("127.0.0.1:8080".parse().unwrap()).unwrap(),
+    );
+    indice_lib::server::router(home, config).unwrap()
+}
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+const STORY: &str = "https://storymaps.arcgis.com/stories/278e1b5c18a3474082e583e889705179";
+
+/// The URL `home_with_captures` holds at 2020 and 2022.
+const M: &str = "https://ex.test/m";
+
+/// A home holding `a.wacz` in "Test Collection".
+fn home() -> tempfile::TempDir {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let a = Path::new(FIXTURES).join("a.wacz");
+    indice_lib::index::index_path(&a, tmp.path(), None, "Test Collection").unwrap();
+    tmp
+}
+
+/// A home with `M` captured in `a.wacz`'s crawl at the start of 2020 and 2022.
+fn home_with_captures() -> (tempfile::TempDir, String) {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, M, "20200101000000");
+    index_page_at(tmp.path(), &id, M, "20220101000000");
+    (tmp, id)
+}
+
+/// `a.wacz` in "Test Collection" and a copy of it, a second crawl, in "Other
+/// Collection": every URL captured twice at the same second.
+fn home_with_two_crawls() -> tempfile::TempDir {
+    let tmp = home();
+    let copy = tempfile::TempDir::new().unwrap();
+    let other = copy.path().join("a-copy.wacz");
+    std::fs::copy(Path::new(FIXTURES).join("a.wacz"), &other).unwrap();
+    indice_lib::index::index_path(&other, tmp.path(), None, "Other Collection").unwrap();
+    tmp
+}
+
+/// The id of the crawl indexed from `a.wacz`.
+fn a_wacz_id(home: &Path) -> String {
+    let manifest = Manifest::open(&home.join("index")).unwrap();
+    manifest
+        .waczs
+        .iter()
+        .find(|w| w.source.location().ends_with("/a.wacz"))
+        .expect("a.wacz indexed")
+        .id
+        .clone()
+}
+
+/// Add a page document for `url` at `ts` to crawl `id`, as ingest would for a
+/// page the fixtures don't hold.
+fn index_page_at(home: &Path, id: &str, url: &str, ts: &str) {
+    let mut idx = indice_lib::search::SearchIndex::open(&home.join("index/full_text")).unwrap();
+    idx.index_page(&indice_lib::search::Page {
+        url,
+        timestamp: ts,
+        title: "Extra",
+        body: "extra",
+        crawl_id: id,
+        crawl_name: "a",
+        collection: "test-collection",
+        ..Default::default()
+    })
+    .unwrap();
+    idx.commit().unwrap();
+}
+
+/// Send `method` to `uri` with `headers`, and read the answer.
+async fn send(
+    app: axum::Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, String) {
+    let mut req = Request::builder().method(method).uri(uri);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}
+
+async fn get(app: axum::Router, uri: &str) -> (StatusCode, HeaderMap, String) {
+    send(app, Method::GET, uri, &[]).await
+}
+
+async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
+    let (status, _, body) = get(app, uri).await;
+    (status, serde_json::from_str(&body).unwrap_or_default())
+}
+
+fn is_iso(v: &serde_json::Value) -> bool {
+    v.as_str()
+        .is_some_and(|s| s.len() == 20 && s.as_bytes()[10] == b'T' && s.ends_with('Z'))
+}
+
+fn has_null(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => true,
+        serde_json::Value::Array(a) => a.iter().any(has_null),
+        serde_json::Value::Object(o) => o.values().any(has_null),
+        _ => false,
+    }
+}
+
+/// `/api/timemap/{kind}/{url}`, the URL appended as sent.
+fn timemap_uri(kind: &str, url: &str) -> String {
+    format!("/api/timemap/{kind}/{url}")
+}
+
+/// A link-format TimeMap's entries, one per link.
+fn links(body: &str) -> Vec<&str> {
+    body.trim_end().split(",\n").collect()
+}
+
+/// The URI-M of `url` at `ts` in crawl `id`.
+fn memento(id: &str, ts: &str, url: &str) -> String {
+    format!("http://indice.test/crawl/{id}/{ts}/{url}")
+}
+
+#[tokio::test]
+async fn a_timemap_lists_every_capture_in_link_format() {
+    let (tmp, id) = home_with_captures();
+    let (status, headers, body) = get(public_router(tmp.path()), &timemap_uri("link", M)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["content-type"], "application/link-format");
+    assert_eq!(
+        links(&body),
+        [
+            "<https://ex.test/m>; rel=\"original\"".to_string(),
+            "<http://indice.test/api/timemap/link/https://ex.test/m>; rel=\"self\"; \
+             type=\"application/link-format\"; from=\"Wed, 01 Jan 2020 00:00:00 GMT\"; \
+             until=\"Sat, 01 Jan 2022 00:00:00 GMT\""
+                .to_string(),
+            "<http://indice.test/api/timemap/json/https://ex.test/m>; rel=\"alternate\"; \
+             type=\"application/json\""
+                .to_string(),
+            "<http://indice.test/api/timegate/https://ex.test/m>; rel=\"timegate\"".to_string(),
+            format!(
+                "<{}>; rel=\"first memento\"; datetime=\"Wed, 01 Jan 2020 00:00:00 GMT\"",
+                memento(&id, "20200101000000", M)
+            ),
+            format!(
+                "<{}>; rel=\"last memento\"; datetime=\"Sat, 01 Jan 2022 00:00:00 GMT\"",
+                memento(&id, "20220101000000", M)
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_single_capture_is_first_and_last() {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, M, "20200101000000");
+    let (_, _, body) = get(public_router(tmp.path()), &timemap_uri("link", M)).await;
+    assert_eq!(
+        links(&body).last().unwrap(),
+        &format!(
+            "<{}>; rel=\"first last memento\"; datetime=\"Wed, 01 Jan 2020 00:00:00 GMT\"",
+            memento(&id, "20200101000000", M)
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_json_timemap_matches_the_link_one() {
+    let (tmp, id) = home_with_captures();
+    let (status, json) = get_json(public_router(tmp.path()), &timemap_uri("json", M)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(!has_null(&json), "{json}");
+    assert_eq!(json["original_uri"], M);
+    assert_eq!(
+        json["timegate_uri"],
+        "http://indice.test/api/timegate/https://ex.test/m"
+    );
+    assert_eq!(
+        json["timemap_uri"]["link_format"],
+        "http://indice.test/api/timemap/link/https://ex.test/m"
+    );
+    assert_eq!(
+        json["timemap_uri"]["json_format"],
+        "http://indice.test/api/timemap/json/https://ex.test/m"
+    );
+    let list = json["mementos"]["list"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["uri"], memento(&id, "20200101000000", M));
+    assert_eq!(list[0]["datetime"], "2020-01-01T00:00:00Z");
+    assert_eq!(list[1]["uri"], memento(&id, "20220101000000", M));
+    assert!(list.iter().all(|m| is_iso(&m["datetime"])), "{json}");
+    assert_eq!(json["mementos"]["first"], list[0]);
+    assert_eq!(json["mementos"]["last"], list[1]);
+}
+
+#[tokio::test]
+async fn a_timemap_for_an_uncaptured_url_is_a_404() {
+    let tmp = home();
+    let not_stored = STORY.replacen("https://", "http://", 1);
+    for kind in ["link", "json"] {
+        for url in ["https://ex.test/none", not_stored.as_str()] {
+            let (status, headers, body) =
+                get(public_router(tmp.path()), &timemap_uri(kind, url)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{kind} {url}");
+            assert_eq!(headers["access-control-allow-origin"], "*");
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert!(json["error"].is_string(), "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_timemap_spans_every_crawl() {
+    let tmp = home_with_two_crawls();
+    let (status, json) = get_json(public_router(tmp.path()), &timemap_uri("json", STORY)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let list = json["mementos"]["list"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let manifest = Manifest::open(&tmp.path().join("index")).unwrap();
+    let mut ids: Vec<_> = manifest.waczs.iter().map(|w| w.id.clone()).collect();
+    ids.sort();
+    // The same second in both crawls: in crawl-id order, as `/api/resolve` gives.
+    for (m, id) in list.iter().zip(&ids) {
+        let uri = m["uri"].as_str().unwrap();
+        assert!(
+            uri.starts_with(&format!("http://indice.test/crawl/{id}/")),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_timemap_url_is_matched_as_sent() {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    let stored = "https://ex.test/s?q=a+b&r=%20c";
+    index_page_at(tmp.path(), &id, stored, "20200101000000");
+    let (status, json) = get_json(public_router(tmp.path()), &timemap_uri("json", stored)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["original_uri"], stored);
+    assert_eq!(json["mementos"]["list"].as_array().unwrap().len(), 1);
+    // Escapes are not decoded: `%2B` is not the stored `+`.
+    let escaped = timemap_uri("json", "https://ex.test/s?q=a%2Bb&r=%20c");
+    let (status, _) = get_json(public_router(tmp.path()), &escaped).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_empty_timemap_url_is_a_json_404() {
+    let tmp = home();
+    for uri in ["/api/timemap/link/", "/api/timemap/json/"] {
+        let (status, json) = get_json(public_router(tmp.path()), uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(json["error"].is_string(), "{uri}: {json}");
+    }
+}
+
+#[tokio::test]
+async fn a_capture_with_no_replay_address_is_left_out() {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, "ftp://ex.test/file.pdf", "20200101000000");
+    let (status, _) = get_json(
+        public_router(tmp.path()),
+        &timemap_uri("link", "ftp://ex.test/file.pdf"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_instance_lists_memento() {
+    let tmp = home();
+    let (_, json) = get_json(public_router(tmp.path()), "/api/").await;
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "memento"), "{json}");
+    assert!(json["endpoints"].get("timemap").is_none(), "{json}");
+}
+
+#[tokio::test]
+async fn a_server_lets_any_site_read_a_timemap() {
+    let (tmp, _) = home_with_captures();
+    let uri = timemap_uri("link", M);
+    let (_, headers, _) = get(public_router(tmp.path()), &uri).await;
+    assert_eq!(headers["access-control-allow-origin"], "*");
+    let (status, headers, _) = get(workstation_router(tmp.path()), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("access-control-allow-origin"));
+}

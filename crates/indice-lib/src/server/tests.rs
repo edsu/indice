@@ -1033,6 +1033,7 @@ async fn pages_vary_on_accept_language() {
         "/api/collections/nope".to_string(),
         format!("/api/crawls/{id}"),
         "/api/resolve?url=https://ex.test/".to_string(),
+        "/api/timemap/link/https://ex.test/".to_string(),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1951,4 +1952,24 @@ fn captures_at_the_same_time_are_ordered_by_crawl() {
         let crawls: Vec<_> = hits.iter().map(|h| h.crawl_id.as_str()).collect();
         assert_eq!(crawls, ["a", "b", "c"], "{near:?}");
     }
+}
+
+#[test]
+fn a_capture_time_is_written_as_an_http_date() {
+    assert_eq!(
+        memento::http_date("20200101000000").as_deref(),
+        Some("Wed, 01 Jan 2020 00:00:00 GMT")
+    );
+    assert_eq!(memento::http_date("2020"), None);
+    assert_eq!(memento::http_date("20201301000000"), None);
+}
+
+#[test]
+fn a_stored_url_is_escaped_only_where_a_uri_cannot_hold_it() {
+    assert_eq!(
+        memento::uri_escape("https://ex.test/a b\"é<>"),
+        "https://ex.test/a%20b%22%C3%A9%3C%3E"
+    );
+    let escaped = "https://ex.test/s?q=a+b&r=%20c#top";
+    assert_eq!(memento::uri_escape(escaped), escaped);
 }

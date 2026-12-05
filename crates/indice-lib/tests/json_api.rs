@@ -562,7 +562,7 @@ async fn the_instance_describes_itself() {
         assert_eq!(json["api_version"], 1);
         assert_eq!(
             json["capabilities"],
-            serde_json::json!(["search", "resolve"])
+            serde_json::json!(["search", "resolve", "memento"])
         );
         assert_eq!(json["indice_version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(json["collection_count"], 1);
