@@ -20,12 +20,15 @@ use crate::collections::Manifest;
 
 use super::api::{api_error, api_failure, with_public_cors};
 use super::catalog;
-use super::util::{ts_to_14digit, url_in_path};
+use super::util::{repair_scheme_slash, ts_to_14digit, url_in_path};
 use super::AppState;
 
 const TIMEMAP_LINK: &str = "/api/timemap/link/";
 const TIMEMAP_JSON: &str = "/api/timemap/json/";
 const TIMEGATE: &str = "/api/timegate/";
+
+/// The routes' prefixes, each followed by a URL, which the log leaves out.
+pub(super) const ROUTES: [&str; 3] = [TIMEMAP_LINK, TIMEMAP_JSON, TIMEGATE];
 
 /// The URL after `prefix` in a request's path, plus its query: the `{url}`
 /// of a Memento route, or `None` when there is none.
@@ -33,20 +36,13 @@ const TIMEGATE: &str = "/api/timegate/";
 /// Read from the raw path, not axum's `Path`, which would decode the URL's
 /// own escapes and so match a different URL than the one stored. The one
 /// repair is the `//` after the scheme, which something on the way may fold
-/// to one slash (as `parse_replay_path` repairs it).
+/// to one slash (`repair_scheme_slash`, as replay paths are repaired).
 fn memento_url(path: &str, query: Option<&str>, prefix: &str) -> Option<String> {
     let mut url = path.strip_prefix(prefix)?.to_string();
     if url.is_empty() {
         return None;
     }
-    for scheme in ["http:/", "https:/"] {
-        if url.len() > scheme.len()
-            && url[..scheme.len()].eq_ignore_ascii_case(scheme)
-            && !url[scheme.len()..].starts_with('/')
-        {
-            url.insert(scheme.len(), '/');
-        }
-    }
+    repair_scheme_slash(&mut url);
     if let Some(q) = query {
         url.push('?');
         url.push_str(q);
@@ -124,11 +120,16 @@ pub(super) async fn mementos(
         .map_err(api_failure)?;
     let manifest = Manifest::open(&state.index_dir).map_err(api_failure)?;
     let resolved = catalog::resolve(state, &manifest, &url, hits, near, usize::MAX);
-    // A capture replay can't open has no URI-M, so it isn't a memento.
+    // A memento has a URI-M and a datetime: a capture replay can't open, or
+    // one stored with no time, isn't one.
     let list: Vec<_> = resolved
         .captures
         .into_iter()
-        .filter_map(|c| Some((ts_to_14digit(&c.timestamp), c.replay_url?)))
+        .filter_map(|c| {
+            let ts = ts_to_14digit(&c.timestamp);
+            catalog::digits_datetime(&ts)?;
+            Some((ts, c.replay_url?))
+        })
         .collect();
     if list.is_empty() {
         return Err(api_error(StatusCode::NOT_FOUND, "no captures of this url"));

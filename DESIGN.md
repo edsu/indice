@@ -253,7 +253,10 @@ headers claim a capture and the replay page accepts any time and URL
 `a_memento_matches_its_url_as_replay_writes_it`). A short time names the capture nearest
 it, which can change as crawls are added, so it gets none
 (`a_replay_page_with_a_short_time_is_not_a_memento`). An index that can't be read costs the
-headers, not the page (`a_memento_page_still_serves_when_the_index_is_unreadable`).
+headers, not the page (`a_memento_page_still_serves_when_the_index_is_unreadable`). A
+capture stored with no time has no datetime and so is no memento either
+(`a_capture_with_no_time_is_not_a_memento`). The log cuts the three routes' paths to the
+route (`loggable_path`), since the rest is the URL someone looked up.
 
 ---
 
@@ -408,6 +411,9 @@ mutates cannot be written without one and a forgotten gate is a compile error.
   `security_headers.rs::crawlers_list_only_indices_own_pages_and_skip_what_is_costly`
 - The request log keeps a request's path, never its query string or the
   client's address. `errors.rs::the_log_keeps_no_search_terms_and_no_addresses`
+- A replay path or a Memento route is logged cut to its crawl, collection or
+  route, since the rest names the page someone read or looked up.
+  `server::tests::a_replay_path_is_logged_without_the_page`
 - A job that fails, an add or an import, is logged as a warning with who
   started it, what it was asked to do and why, and each URL in the warning is
   cut to its scheme, host and path, so a password or a presigned signature in

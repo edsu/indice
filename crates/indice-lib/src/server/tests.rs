@@ -845,6 +845,16 @@ fn a_replay_path_is_logged_without_the_page() {
         ),
         ("/crawl/aeea520d/pages", "/crawl/aeea520d/pages"),
         ("/crawl/aeea520d/replay.json", "/crawl/aeea520d/replay.json"),
+        // A Memento route's path holds the URL someone looked up.
+        ("/api/timegate/https://www.climate.gov/", "/api/timegate/…"),
+        (
+            "/api/timemap/link/https://www.climate.gov/",
+            "/api/timemap/link/…",
+        ),
+        (
+            "/api/timemap/json/https://www.climate.gov/",
+            "/api/timemap/json/…",
+        ),
     ] {
         assert_eq!(loggable_path(path), logged, "{path}");
     }
@@ -1990,5 +2000,15 @@ fn accept_datetime_is_read_only_as_an_http_date() {
         "",
     ] {
         assert_eq!(memento::parse_http_date(s), None, "{s}");
+    }
+}
+
+/// A request target may hold any byte from 0x80 up, so a URL tail can hold a
+/// multibyte character where the `//` repair looks for a scheme.
+#[test]
+fn a_non_ascii_tail_is_read_without_panicking() {
+    for tail in ["abcdeéx", "httpséx/", "https:é/x"] {
+        let path = format!("/crawl/abc/2020/{tail}");
+        let _ = parse_replay_path(&path, None);
     }
 }

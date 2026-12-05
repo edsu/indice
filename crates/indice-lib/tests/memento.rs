@@ -556,3 +556,23 @@ async fn a_memento_page_still_serves_when_the_index_is_unreadable() {
     assert_eq!(status, StatusCode::OK);
     is_not_a_memento(&headers);
 }
+
+#[tokio::test]
+async fn a_non_ascii_tail_is_a_404_not_a_failure() {
+    let tmp = home();
+    for uri in ["/api/timegate/abcde%C3%A9x", "/api/timegate/abcdeéx"] {
+        let req = Request::builder().uri(uri).body(Body::empty());
+        let Ok(req) = req else { continue }; // the client refused to send it
+        let resp = public_router(tmp.path()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_capture_with_no_time_is_not_a_memento() {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, M, "");
+    let (status, _, body) = get(public_router(tmp.path()), &timemap_uri("link", M)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}

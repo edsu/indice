@@ -499,6 +499,8 @@ async fn the_replay_origin_has_no_write_or_page_routes() {
         "/api/crawls/x",
         "/api/resolve?url=https://ex.test/",
         "/api/timemap/link/https://ex.test/",
+        "/api/timemap/json/https://ex.test/",
+        "/api/timegate/https://ex.test/",
         VIEWER,
         "/crawl/x",
         "/collection/x",
