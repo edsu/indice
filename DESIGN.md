@@ -146,6 +146,8 @@ it still resolves.
 | `GET /api/collections/{id}` | One collection as JSON, as its page shows it, with its crawls |
 | `GET /api/crawls/{id}` | One crawl as JSON, as its page shows it |
 | `GET /api/resolve?url=` | Every capture of one exact URL across the instance's crawls, oldest first or nearest `datetime=` (see *The read-only JSON API*) |
+| `GET /api/timemap/link/{url}` · `/api/timemap/json/{url}` | A URL's Memento TimeMap, in link format or JSON (see *The read-only JSON API*) |
+| `GET /api/timegate/{url}` | A URL's Memento TimeGate: `302` to the capture nearest `Accept-Datetime`, or the newest |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -213,8 +215,7 @@ a server, nothing on a workstation (`a_server_lets_any_site_read_a_crawl`,
 replay origin (`the_replay_origin_has_no_write_or_page_routes`).
 
 `catalog::resolve` answers "what captures of this URL does the instance hold?", for `GET
-/api/resolve` and for what will serve the same answer in other shapes (Memento's TimeMap
-and TimeGate, an MCP tool). It is built on `SearchIndex::captures`, an exact term query on
+/api/resolve` and for Memento's TimeMap and TimeGate. It is built on `SearchIndex::captures`, an exact term query on
 the page documents' `url` field in every collection, which reads every match rather than
 the top few, since ordering by nearness to a time has to see all of them
 (`captures_returns_every_match`). The URL is matched as the crawler recorded it, because
@@ -230,6 +231,29 @@ changing what it answers. Captures at the same second go by crawl id, since the 
 returns matches in no fixed order (`captures_at_the_same_time_are_ordered_by_crawl`), and
 a hit whose crawl the manifest no longer lists is dropped and not counted
 (`a_capture_whose_crawl_is_gone_is_not_counted`).
+
+Memento (RFC 7089) is that answer in the shape web-archive tools read, in `server::memento`:
+the TimeMaps at `/api/timemap/link/{url}` and `/api/timemap/json/{url}`, and the TimeGate at
+`/api/timegate/{url}`, all under `/api/` so its conventions and `robots.txt` cover them.
+Memento clients build these addresses by appending a URL to a prefix, so `{url}` is the raw
+path tail and its query, read from the request's `Uri` rather than axum's `Path`, which
+would decode the URL's own escapes; only a `//` folded after the scheme is repaired. It is
+then matched exactly, as `/api/resolve` matches (`a_timemap_url_is_matched_as_sent`,
+`a_timemap_for_an_uncaptured_url_is_a_404`). A capture replay can't open has no URI-M and
+is left out (`a_capture_with_no_replay_address_is_left_out`). A stored URL is written into
+links percent-encoded where a URI can't hold it (`memento::uri_escape`), and
+`Accept-Datetime` is read only as an IMF-fixdate
+(`accept_datetime_is_read_only_as_an_http_date`). A URI-M is the crawl replay page,
+`/crawl/{id}/{ts}/{url}`, whose body is the viewer: replay happens in the browser, so
+indice can mark the page as a memento but cannot serve the archived bytes under it. The
+page sends `Memento-Datetime` and `Link` only when `SearchIndex::page_urls_at` finds a page
+in that crawl at that exact second whose stored URL replays at this address, since the
+headers claim a capture and the replay page accepts any time and URL
+(`a_replay_page_at_an_invented_time_is_not_a_memento`,
+`a_memento_matches_its_url_as_replay_writes_it`). A short time names the capture nearest
+it, which can change as crawls are added, so it gets none
+(`a_replay_page_with_a_short_time_is_not_a_memento`). An index that can't be read costs the
+headers, not the page (`a_memento_page_still_serves_when_the_index_is_unreadable`).
 
 ---
 

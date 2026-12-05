@@ -40,7 +40,7 @@ curl 'https://archive.example.org/api/'
   "api_version": 1,
   "collection_count": 1,
   "crawl_count": 2,
-  "capabilities": ["search", "resolve"],
+  "capabilities": ["search", "resolve", "memento"],
   "base_url": "https://archive.example.org",
   "endpoints": {
     "collections": "https://archive.example.org/api/collections",
@@ -51,7 +51,7 @@ curl 'https://archive.example.org/api/'
 ```
 
 - `name`: the site's name (`site.name` in `config.yaml`), else `indice`.
-- `capabilities`: what the instance serves beyond these records.
+- `capabilities`: what the instance serves beyond these records. `memento` means the [Memento](#memento) routes below, which take a URL in their path and so are not listed in `endpoints`.
 - `base_url`: the URL every other URL in the API starts with.
 
 ## `GET /api/collections`
@@ -250,6 +250,84 @@ curl 'https://archive.example.org/api/resolve?url=https://arcg.is/1zLCSC4&limit=
 - A URL with no captures is a `200` with `total` `0` and an empty `captures` list. A missing `url`, or a `datetime` or `limit` that can't be read, is a `400`.
 
 It looks among the pages indice indexed for search: HTML and PDF responses with a body, and the text Browsertrix records of each page it loaded, under the address it was asked to load. So a Browsertrix seed that redirected is found under the address it was given, as above, with no `status`. A redirect, image, script or stylesheet with nothing else stored under its URL is not found.
+
+## Memento
+
+[Memento](https://rfc-editor.org/info/rfc7089) (RFC 7089) is how web-archive tools and aggregators such as Memento Time Travel and MemGator ask an archive what it holds of a URL. indice answers with the same captures as [`GET /api/resolve`](#get-apiresolve), in Memento's shapes. Each route takes the URL as the rest of the path, appended as it is, query string included:
+
+```sh
+curl 'https://archive.example.org/api/timemap/link/https://arcg.is/1zLCSC4'
+```
+
+The URL is matched exactly as a crawl recorded it, as `/api/resolve` matches it: escapes in the path are not decoded, and `http://` and `https://`, a trailing slash, `www.` and letter case all make a different URL. A URL with no captures is a `404` from every route. Errors are JSON, `{"error": "…"}`, as elsewhere in the API.
+
+### `GET /api/timemap/link/{url}`
+
+Every capture of the URL as `application/link-format`: the original URL, the TimeMap itself with the span it covers, its JSON form, the TimeGate, then one `memento` per capture, oldest first, with the first and last marked. This URL was captured in two crawls at the same second:
+
+```
+<https://arcg.is/1zLCSC4>; rel="original",
+<https://archive.example.org/api/timemap/link/https://arcg.is/1zLCSC4>; rel="self"; type="application/link-format"; from="Tue, 09 Jun 2026 21:34:16 GMT"; until="Tue, 09 Jun 2026 21:34:16 GMT",
+<https://archive.example.org/api/timemap/json/https://arcg.is/1zLCSC4>; rel="alternate"; type="application/json",
+<https://archive.example.org/api/timegate/https://arcg.is/1zLCSC4>; rel="timegate",
+<https://archive.example.org/crawl/5b865f64/20260609213416/https://arcg.is/1zLCSC4>; rel="first memento"; datetime="Tue, 09 Jun 2026 21:34:16 GMT",
+<https://archive.example.org/crawl/7ab2f65e/20260609213416/https://arcg.is/1zLCSC4>; rel="last memento"; datetime="Tue, 09 Jun 2026 21:34:16 GMT"
+```
+
+The TimeMap is not paged. It lists one capture per crawl file that holds the URL, as `/api/resolve` does.
+
+### `GET /api/timemap/json/{url}`
+
+The same TimeMap as JSON, in the shape Memento aggregators use, with times in ISO 8601:
+
+```json
+{
+  "original_uri": "https://arcg.is/1zLCSC4",
+  "timegate_uri": "https://archive.example.org/api/timegate/https://arcg.is/1zLCSC4",
+  "timemap_uri": {
+    "link_format": "https://archive.example.org/api/timemap/link/https://arcg.is/1zLCSC4",
+    "json_format": "https://archive.example.org/api/timemap/json/https://arcg.is/1zLCSC4"
+  },
+  "mementos": {
+    "first": { "datetime": "2026-06-09T21:34:16Z", "uri": "https://archive.example.org/crawl/5b865f64/20260609213416/https://arcg.is/1zLCSC4" },
+    "last": { "datetime": "2026-06-09T21:34:16Z", "uri": "https://archive.example.org/crawl/7ab2f65e/20260609213416/https://arcg.is/1zLCSC4" },
+    "list": [
+      { "datetime": "2026-06-09T21:34:16Z", "uri": "https://archive.example.org/crawl/5b865f64/20260609213416/https://arcg.is/1zLCSC4" },
+      { "datetime": "2026-06-09T21:34:16Z", "uri": "https://archive.example.org/crawl/7ab2f65e/20260609213416/https://arcg.is/1zLCSC4" }
+    ]
+  }
+}
+```
+
+### `GET /api/timegate/{url}`
+
+A `302` to the capture nearest the time in the `Accept-Datetime` header, or to the newest capture without one. Captures as near as each other go to the earlier one, then to the crawl id, so the same question gets the same answer.
+
+```sh
+curl -I -H 'Accept-Datetime: Mon, 01 Jun 2026 00:00:00 GMT' 'https://archive.example.org/api/timegate/https://arcg.is/1zLCSC4'
+```
+
+```
+HTTP/1.1 302 Found
+location: https://archive.example.org/crawl/5b865f64/20260609213416/https://arcg.is/1zLCSC4
+vary: accept-datetime
+link: <https://arcg.is/1zLCSC4>; rel="original", <https://archive.example.org/api/timemap/link/https://arcg.is/1zLCSC4>; rel="timemap"; type="application/link-format"
+```
+
+`Accept-Datetime` is an HTTP date in its usual form, `Mon, 01 Jun 2026 00:00:00 GMT`. Anything else, the two older HTTP date forms included, is a `400`.
+
+### Mementos
+
+A memento is the capture's page in the reading room, `/crawl/{id}/{14-digit time}/{url}`. Replay happens in the browser, so what that address serves is the replay viewer, not the archived page itself. It is marked as a memento with two headers:
+
+```
+memento-datetime: Tue, 09 Jun 2026 21:34:16 GMT
+link: <https://arcg.is/1zLCSC4>; rel="original", <https://archive.example.org/api/timegate/https://arcg.is/1zLCSC4>; rel="timegate", <https://archive.example.org/api/timemap/link/https://arcg.is/1zLCSC4>; rel="timemap"; type="application/link-format"
+```
+
+They are sent only when that crawl holds a capture of that URL at that exact second, since they claim one. A replay link with a shorter time (`/crawl/5b865f64/2026/…`) opens the capture nearest it and is not a memento, and neither is a collection's replay page.
+
+A stored URL holding characters a URI can't (a space, non-ASCII, `"`, `<`, `>`) is written into these links percent-encoded. Because matching is exact, following such a link does not find the capture again. Crawlers record URLs already encoded, so this is rare.
 
 ## `GET /api/search`
 
