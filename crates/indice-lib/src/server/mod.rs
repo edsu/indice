@@ -836,6 +836,7 @@ fn build_routers(
         .route("/api/resolve", get(resolve_api))
         .route("/api/timemap/link/{*url}", get(memento::timemap_link))
         .route("/api/timemap/json/{*url}", get(memento::timemap_json))
+        .route("/api/timegate/{*url}", get(memento::timegate))
         // Any other `/api/` GET: a JSON 404, as the routes above answer.
         .route("/api/{*rest}", get(api_no_route))
         // Public read of page annotations (display is public; writes are gated below).

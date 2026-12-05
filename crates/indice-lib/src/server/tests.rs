@@ -1034,6 +1034,7 @@ async fn pages_vary_on_accept_language() {
         format!("/api/crawls/{id}"),
         "/api/resolve?url=https://ex.test/".to_string(),
         "/api/timemap/link/https://ex.test/".to_string(),
+        "/api/timegate/https://ex.test/".to_string(),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1972,4 +1973,22 @@ fn a_stored_url_is_escaped_only_where_a_uri_cannot_hold_it() {
     );
     let escaped = "https://ex.test/s?q=a+b&r=%20c#top";
     assert_eq!(memento::uri_escape(escaped), escaped);
+}
+
+#[test]
+fn accept_datetime_is_read_only_as_an_http_date() {
+    use time::macros::datetime;
+    assert_eq!(
+        memento::parse_http_date("Wed, 01 Jan 2020 00:00:00 GMT"),
+        Some(datetime!(2020-01-01 00:00:00 UTC))
+    );
+    for s in [
+        "Wednesday, 01-Jan-20 00:00:00 GMT",
+        "Wed Jan  1 00:00:00 2020",
+        "2020-01-01T00:00:00Z",
+        "Wed, 32 Jan 2020 00:00:00 GMT",
+        "",
+    ] {
+        assert_eq!(memento::parse_http_date(s), None, "{s}");
+    }
 }

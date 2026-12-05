@@ -331,3 +331,112 @@ async fn a_server_lets_any_site_read_a_timemap() {
     assert_eq!(status, StatusCode::OK);
     assert!(!headers.contains_key("access-control-allow-origin"));
 }
+
+fn timegate_uri(url: &str) -> String {
+    format!("/api/timegate/{url}")
+}
+
+/// The `Link` a TimeGate for `M` sends.
+const M_TIMEGATE_LINK: &str = "<https://ex.test/m>; rel=\"original\", \
+     <http://indice.test/api/timemap/link/https://ex.test/m>; rel=\"timemap\"; \
+     type=\"application/link-format\"";
+
+#[tokio::test]
+async fn a_timegate_redirects_to_the_nearest_capture() {
+    let (tmp, id) = home_with_captures();
+    for (at, ts) in [
+        ("Sat, 01 Jun 2019 00:00:00 GMT", "20200101000000"),
+        ("Fri, 01 Oct 2021 00:00:00 GMT", "20220101000000"),
+    ] {
+        let (status, headers, _) = send(
+            public_router(tmp.path()),
+            Method::GET,
+            &timegate_uri(M),
+            &[("accept-datetime", at)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND, "{at}");
+        assert_eq!(headers["location"], memento(&id, ts, M).as_str(), "{at}");
+        let vary = headers["vary"].to_str().unwrap().to_ascii_lowercase();
+        assert!(vary.contains("accept-datetime"), "{vary}");
+        assert_eq!(headers["link"], M_TIMEGATE_LINK);
+        assert_eq!(headers["access-control-allow-origin"], "*");
+    }
+}
+
+#[tokio::test]
+async fn a_timegate_without_a_datetime_gives_the_newest() {
+    let (tmp, id) = home_with_captures();
+    let (status, headers, _) = get(public_router(tmp.path()), &timegate_uri(M)).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(
+        headers["location"],
+        memento(&id, "20220101000000", M).as_str()
+    );
+}
+
+#[tokio::test]
+async fn a_timegate_ties_go_the_same_way() {
+    let tmp = home_with_two_crawls();
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..5 {
+        let (status, headers, _) = send(
+            public_router(tmp.path()),
+            Method::GET,
+            &timegate_uri(STORY),
+            &[("accept-datetime", "Wed, 01 Jan 2020 00:00:00 GMT")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND);
+        seen.insert(headers["location"].to_str().unwrap().to_string());
+    }
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_timegate_rejects_a_datetime_it_cannot_read() {
+    let (tmp, _) = home_with_captures();
+    for at in ["2020-01-01", "soon"] {
+        let (status, headers, body) = send(
+            public_router(tmp.path()),
+            Method::GET,
+            &timegate_uri(M),
+            &[("accept-datetime", at)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{at}");
+        assert_eq!(headers["access-control-allow-origin"], "*");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(json["error"].is_string(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_timegate_for_an_uncaptured_url_is_a_404() {
+    let tmp = home();
+    for uri in [
+        timegate_uri("https://ex.test/none"),
+        "/api/timegate/".to_string(),
+    ] {
+        let (status, json) = get_json(public_router(tmp.path()), &uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(json["error"].is_string(), "{uri}: {json}");
+    }
+}
+
+#[tokio::test]
+async fn a_head_to_the_timegate_carries_its_headers() {
+    let (tmp, _) = home_with_captures();
+    let (_, got, _) = get(public_router(tmp.path()), &timegate_uri(M)).await;
+    let (status, head, _) = send(
+        public_router(tmp.path()),
+        Method::HEAD,
+        &timegate_uri(M),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    for h in ["location", "vary", "link"] {
+        assert_eq!(head.get(h), got.get(h), "{h}");
+    }
+}

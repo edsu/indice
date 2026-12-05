@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{header, StatusCode, Uri};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
@@ -91,6 +91,15 @@ const IMF_FIXDATE: &[time::format_description::FormatItem<'static>] = time::macr
 /// A stored 14-digit capture time as an HTTP date, or `None` if it isn't one.
 pub(super) fn http_date(ts14: &str) -> Option<String> {
     catalog::digits_datetime(ts14)?.format(IMF_FIXDATE).ok()
+}
+
+/// An `Accept-Datetime` value: an HTTP date in its IMF-fixdate form only.
+/// RFC 9110 has recipients accept two obsolete forms too, but Memento clients
+/// send this one, and refusing the rest is plainer than guessing at them.
+pub(super) fn parse_http_date(s: &str) -> Option<OffsetDateTime> {
+    time::PrimitiveDateTime::parse(s, IMF_FIXDATE)
+        .ok()
+        .map(time::PrimitiveDateTime::assume_utc)
 }
 
 /// A URL's mementos, oldest first unless ordered by nearness to a time.
@@ -253,4 +262,57 @@ pub(super) async fn timemap_json(State(state): State<Arc<AppState>>, uri: Uri) -
         },
     };
     with_public_cors(&state, resp)
+}
+
+/// `GET /api/timegate/{url}`: a `302` to the memento of `url` nearest
+/// `Accept-Datetime`, or to the newest when it's absent (RFC 7089 §4.1).
+pub(super) async fn timegate(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let resp = timegate_answer(&state, &headers, &uri).await;
+    with_public_cors(&state, resp)
+}
+
+async fn timegate_answer(state: &AppState, headers: &HeaderMap, uri: &Uri) -> Response {
+    let Some(url) = memento_url(uri.path(), uri.query(), TIMEGATE) else {
+        return api_error(StatusCode::NOT_FOUND, "url is required");
+    };
+    let near = match headers.get("accept-datetime") {
+        None => None,
+        Some(v) => match v.to_str().ok().and_then(|s| parse_http_date(s.trim())) {
+            Some(at) => Some(at),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "accept-datetime is not an HTTP date",
+                )
+            }
+        },
+    };
+    let m = match mementos(state, url, near).await {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    // Nearest first when a time was asked for, else oldest first.
+    let chosen = if near.is_some() {
+        &m.list[0]
+    } else {
+        &m.list[m.list.len() - 1]
+    };
+    let link = format!(
+        "<{}>; rel=\"original\", <{}>; rel=\"timemap\"; type=\"application/link-format\"",
+        uri_escape(&m.original),
+        route(state, TIMEMAP_LINK, &m.original),
+    );
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, chosen.1.clone()),
+            (header::VARY, "accept-datetime".to_string()),
+            (header::LINK, link),
+        ],
+    )
+        .into_response()
 }
