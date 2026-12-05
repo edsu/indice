@@ -199,7 +199,7 @@ pub(super) fn api_not_found(message: &str) -> Response {
 }
 
 /// An error from the read-only API, as `{"error": message}`.
-fn api_error(status: StatusCode, message: &str) -> Response {
+pub(super) fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 

@@ -845,6 +845,16 @@ fn a_replay_path_is_logged_without_the_page() {
         ),
         ("/crawl/aeea520d/pages", "/crawl/aeea520d/pages"),
         ("/crawl/aeea520d/replay.json", "/crawl/aeea520d/replay.json"),
+        // A Memento route's path holds the URL someone looked up.
+        ("/api/timegate/https://www.climate.gov/", "/api/timegate/…"),
+        (
+            "/api/timemap/link/https://www.climate.gov/",
+            "/api/timemap/link/…",
+        ),
+        (
+            "/api/timemap/json/https://www.climate.gov/",
+            "/api/timemap/json/…",
+        ),
     ] {
         assert_eq!(loggable_path(path), logged, "{path}");
     }
@@ -1033,6 +1043,8 @@ async fn pages_vary_on_accept_language() {
         "/api/collections/nope".to_string(),
         format!("/api/crawls/{id}"),
         "/api/resolve?url=https://ex.test/".to_string(),
+        "/api/timemap/link/https://ex.test/".to_string(),
+        "/api/timegate/https://ex.test/".to_string(),
         format!("/crawl/{id}/replay.json"),
         "/collection/c/replay.json".to_string(),
         format!("/thumb/{id}"),
@@ -1950,5 +1962,53 @@ fn captures_at_the_same_time_are_ordered_by_crawl() {
         catalog::order(&mut hits, near, |h| h);
         let crawls: Vec<_> = hits.iter().map(|h| h.crawl_id.as_str()).collect();
         assert_eq!(crawls, ["a", "b", "c"], "{near:?}");
+    }
+}
+
+#[test]
+fn a_capture_time_is_written_as_an_http_date() {
+    assert_eq!(
+        memento::http_date("20200101000000").as_deref(),
+        Some("Wed, 01 Jan 2020 00:00:00 GMT")
+    );
+    assert_eq!(memento::http_date("2020"), None);
+    assert_eq!(memento::http_date("20201301000000"), None);
+}
+
+#[test]
+fn a_stored_url_is_escaped_only_where_a_uri_cannot_hold_it() {
+    assert_eq!(
+        memento::uri_escape("https://ex.test/a b\"é<>"),
+        "https://ex.test/a%20b%22%C3%A9%3C%3E"
+    );
+    let escaped = "https://ex.test/s?q=a+b&r=%20c#top";
+    assert_eq!(memento::uri_escape(escaped), escaped);
+}
+
+#[test]
+fn accept_datetime_is_read_only_as_an_http_date() {
+    use time::macros::datetime;
+    assert_eq!(
+        memento::parse_http_date("Wed, 01 Jan 2020 00:00:00 GMT"),
+        Some(datetime!(2020-01-01 00:00:00 UTC))
+    );
+    for s in [
+        "Wednesday, 01-Jan-20 00:00:00 GMT",
+        "Wed Jan  1 00:00:00 2020",
+        "2020-01-01T00:00:00Z",
+        "Wed, 32 Jan 2020 00:00:00 GMT",
+        "",
+    ] {
+        assert_eq!(memento::parse_http_date(s), None, "{s}");
+    }
+}
+
+/// A request target may hold any byte from 0x80 up, so a URL tail can hold a
+/// multibyte character where the `//` repair looks for a scheme.
+#[test]
+fn a_non_ascii_tail_is_read_without_panicking() {
+    for tail in ["abcdeéx", "httpséx/", "https:é/x"] {
+        let path = format!("/crawl/abc/2020/{tail}");
+        let _ = parse_replay_path(&path, None);
     }
 }

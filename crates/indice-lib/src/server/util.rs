@@ -147,16 +147,8 @@ pub(super) fn parse_replay_path(path: &str, query: Option<&str>) -> Option<Repla
         }
         _ => (String::new(), rest),
     };
-    // Something on the way may fold the `//` after the scheme to one slash.
     let mut url = url.to_string();
-    for scheme in ["http:/", "https:/"] {
-        if url.len() > scheme.len()
-            && url[..scheme.len()].eq_ignore_ascii_case(scheme)
-            && !url[scheme.len()..].starts_with('/')
-        {
-            url.insert(scheme.len(), '/');
-        }
-    }
+    repair_scheme_slash(&mut url);
     if let Some(q) = query {
         url.push('?');
         url.push_str(q);
@@ -172,11 +164,34 @@ pub(super) fn parse_replay_path(path: &str, query: Option<&str>) -> Option<Repla
     })
 }
 
+/// Put back the `//` after `http:` or `https:` that something on the way
+/// folded to one slash. Compared as bytes: a request target may hold any
+/// byte from 0x80 up, so slicing the string at the scheme's length could
+/// land inside a character and panic.
+pub(super) fn repair_scheme_slash(url: &mut String) {
+    for scheme in ["http:/", "https:/"] {
+        let b = url.as_bytes();
+        if b.len() > scheme.len()
+            && b[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
+            && b[scheme.len()] != b'/'
+        {
+            url.insert(scheme.len(), '/');
+        }
+    }
+}
+
 /// A request path as the log records it. A replay path names the page a
 /// reader is reading, so the log keeps only which crawl or collection, as it
 /// keeps a search's path and not its query. Anything shaped like one is cut,
 /// whether or not it would replay.
 pub(super) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    // A Memento route's path holds the URL someone looked up, so it is cut
+    // to the route, as a replayed page is.
+    for prefix in super::memento::ROUTES {
+        if path.len() > prefix.len() && path.starts_with(prefix) {
+            return format!("{prefix}…").into();
+        }
+    }
     match replay_shaped(path) {
         Some((ReplayKind::Crawl, id, _)) => format!("/crawl/{id}/…").into(),
         Some((ReplayKind::Collection, id, _)) => format!("/collection/{id}/…").into(),
