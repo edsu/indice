@@ -577,4 +577,31 @@ impl SearchIndex {
         }
         Ok(hits)
     }
+
+    /// The stored URLs of the page documents crawl `crawl_id` holds at the
+    /// 14-digit time `ts`: every match, unordered. The replay page asks this
+    /// to learn whether the capture it names exists, and so is a memento.
+    pub fn page_urls_at(&self, crawl_id: &str, ts: &str) -> Result<Vec<String>> {
+        let schema = self.index.schema();
+        let field = |name| schema.get_field(name).unwrap();
+        let url_f = field(FIELD_URL);
+        let term = |f, text: &str| -> Box<dyn Query> {
+            Box::new(TermQuery::new(
+                Term::from_field_text(f, text),
+                IndexRecordOption::Basic,
+            ))
+        };
+        let query = BooleanQuery::new(vec![
+            (Occur::Must, term(field(FIELD_CRAWL_ID), crawl_id)),
+            (Occur::Must, term(field(FIELD_TS), ts)),
+            (Occur::Must, term(field(FIELD_DOC_TYPE), "page")),
+        ]);
+        let searcher = self.reader()?.searcher();
+        let mut urls = Vec::new();
+        for addr in searcher.search(&query, &DocSetCollector)? {
+            let doc: TantivyDocument = searcher.doc(addr)?;
+            urls.push(get_text(&doc, url_f));
+        }
+        Ok(urls)
+    }
 }

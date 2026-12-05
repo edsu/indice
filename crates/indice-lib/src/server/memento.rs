@@ -20,7 +20,7 @@ use crate::collections::Manifest;
 
 use super::api::{api_error, api_failure, with_public_cors};
 use super::catalog;
-use super::util::ts_to_14digit;
+use super::util::{ts_to_14digit, url_in_path};
 use super::AppState;
 
 const TIMEMAP_LINK: &str = "/api/timemap/link/";
@@ -315,4 +315,47 @@ async fn timegate_answer(state: &AppState, headers: &HeaderMap, uri: &Uri) -> Re
         ],
     )
         .into_response()
+}
+
+/// The `Memento-Datetime` and `Link` headers for the replay page of `url` at
+/// `ts` in crawl `crawl_id`, when that crawl holds a capture of it at that
+/// exact second; else none, since the headers claim a capture.
+///
+/// `url` is the replay path's, in `url_in_path`'s form, which can differ from
+/// the stored URL (a host's case, say), so the crawl's pages at that second
+/// are compared in that form. An index that can't be read costs the headers,
+/// not the page.
+pub(super) async fn memento_headers(
+    state: &AppState,
+    crawl_id: &str,
+    ts: &str,
+    url: &str,
+) -> Vec<(header::HeaderName, header::HeaderValue)> {
+    let Some(datetime) = http_date(ts) else {
+        return Vec::new();
+    };
+    let (crawl, at) = (crawl_id.to_string(), ts.to_string());
+    let stored = match state.read_index(move |s| s.page_urls_at(&crawl, &at)).await {
+        Ok(urls) => urls,
+        Err(e) => {
+            tracing::warn!("memento lookup for crawl {crawl_id}: {e:#}");
+            return Vec::new();
+        }
+    };
+    let Some(original) = stored
+        .into_iter()
+        .find(|s| url_in_path(s).as_deref() == Some(url))
+    else {
+        return Vec::new();
+    };
+    let link = format!(
+        "<{}>; rel=\"original\", <{}>; rel=\"timegate\", <{}>; rel=\"timemap\"; type=\"application/link-format\"",
+        uri_escape(&original),
+        route(state, TIMEGATE, &original),
+        route(state, TIMEMAP_LINK, &original),
+    );
+    [("memento-datetime", datetime), ("link", link)]
+        .into_iter()
+        .filter_map(|(k, v)| Some((header::HeaderName::from_static(k), v.try_into().ok()?)))
+        .collect()
 }

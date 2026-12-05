@@ -25,6 +25,8 @@ fn public_router(home: &Path) -> axum::Router {
         "test-secret-not-sent",
     ));
     config.set_site_url("http://indice.test").unwrap();
+    config.replay_origin =
+        Some(indice_lib::server::ReplayOrigin::parse("http://replay.indice.test").unwrap());
     indice_lib::server::router(home, config).unwrap()
 }
 
@@ -439,4 +441,118 @@ async fn a_head_to_the_timegate_carries_its_headers() {
     for h in ["location", "vary", "link"] {
         assert_eq!(head.get(h), got.get(h), "{h}");
     }
+}
+
+/// The `Link` a memento of `M` sends.
+const M_MEMENTO_LINK: &str = "<https://ex.test/m>; rel=\"original\", \
+     <http://indice.test/api/timegate/https://ex.test/m>; rel=\"timegate\", \
+     <http://indice.test/api/timemap/link/https://ex.test/m>; rel=\"timemap\"; \
+     type=\"application/link-format\"";
+
+/// The path of `uri_m`, for asking the app router.
+fn path_of(uri_m: &str) -> &str {
+    uri_m.strip_prefix("http://indice.test").unwrap()
+}
+
+fn is_not_a_memento(headers: &HeaderMap) {
+    assert!(!headers.contains_key("memento-datetime"), "{headers:?}");
+    assert!(!headers.contains_key("link"), "{headers:?}");
+}
+
+#[tokio::test]
+async fn a_memento_replay_page_says_when_it_was_captured() {
+    let (tmp, id) = home_with_captures();
+    let uri_m = memento(&id, "20200101000000", M);
+    let (status, headers, _) = get(public_router(tmp.path()), path_of(&uri_m)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["memento-datetime"], "Wed, 01 Jan 2020 00:00:00 GMT");
+    assert_eq!(headers["link"], M_MEMENTO_LINK);
+}
+
+#[tokio::test]
+async fn a_replay_page_at_an_invented_time_is_not_a_memento() {
+    let (tmp, id) = home_with_captures();
+    let path = format!("/crawl/{id}/20210101000000/{M}");
+    let (status, headers, _) = get(public_router(tmp.path()), &path).await;
+    assert_eq!(status, StatusCode::OK);
+    is_not_a_memento(&headers);
+}
+
+#[tokio::test]
+async fn a_replay_page_with_a_short_time_is_not_a_memento() {
+    let (tmp, id) = home_with_captures();
+    let path = format!("/crawl/{id}/2020/{M}");
+    let (status, headers, _) = get(public_router(tmp.path()), &path).await;
+    assert_eq!(status, StatusCode::OK);
+    is_not_a_memento(&headers);
+}
+
+#[tokio::test]
+async fn a_collection_replay_page_is_not_a_memento() {
+    let (tmp, _) = home_with_captures();
+    let path = format!("/collection/test-collection/20200101000000/{M}");
+    let (status, headers, _) = get(public_router(tmp.path()), &path).await;
+    assert_eq!(status, StatusCode::OK);
+    is_not_a_memento(&headers);
+}
+
+#[tokio::test]
+async fn a_memento_matches_its_url_as_replay_writes_it() {
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, "https://EX.test/Up", "20200101000000");
+    let path = format!("/crawl/{id}/20200101000000/https://ex.test/Up");
+    let (status, headers, _) = get(public_router(tmp.path()), &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["memento-datetime"], "Wed, 01 Jan 2020 00:00:00 GMT");
+    let link = headers["link"].to_str().unwrap();
+    assert!(
+        link.starts_with("<https://EX.test/Up>; rel=\"original\", "),
+        "{link}"
+    );
+}
+
+#[tokio::test]
+async fn a_head_to_a_memento_carries_its_headers() {
+    let (tmp, id) = home_with_captures();
+    let uri_m = memento(&id, "20200101000000", M);
+    let (status, headers, _) = send(
+        public_router(tmp.path()),
+        Method::HEAD,
+        path_of(&uri_m),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["memento-datetime"], "Wed, 01 Jan 2020 00:00:00 GMT");
+    assert_eq!(headers["link"], M_MEMENTO_LINK);
+}
+
+#[tokio::test]
+async fn a_revalidated_memento_keeps_its_headers() {
+    let (tmp, id) = home_with_captures();
+    let uri_m = memento(&id, "20200101000000", M);
+    let (_, first, _) = get(public_router(tmp.path()), path_of(&uri_m)).await;
+    let etag = first["etag"].to_str().unwrap();
+    let (status, headers, _) = send(
+        public_router(tmp.path()),
+        Method::GET,
+        path_of(&uri_m),
+        &[("if-none-match", etag)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(headers["memento-datetime"], "Wed, 01 Jan 2020 00:00:00 GMT");
+    assert_eq!(headers["link"], M_MEMENTO_LINK);
+}
+
+#[tokio::test]
+async fn a_memento_page_still_serves_when_the_index_is_unreadable() {
+    let (tmp, id) = home_with_captures();
+    let app = public_router(tmp.path());
+    std::fs::remove_dir_all(tmp.path().join("index/full_text")).unwrap();
+    let uri_m = memento(&id, "20200101000000", M);
+    let (status, headers, _) = get(app, path_of(&uri_m)).await;
+    assert_eq!(status, StatusCode::OK);
+    is_not_a_memento(&headers);
 }
