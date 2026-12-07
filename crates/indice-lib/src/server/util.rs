@@ -186,8 +186,13 @@ pub(super) fn repair_scheme_slash(url: &mut String) {
 /// whether or not it would replay.
 pub(super) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
     // A Memento route's path holds the URL someone looked up, so it is cut
-    // to the route, as a replayed page is.
-    for prefix in super::memento::ROUTES {
+    // to the route, as a replayed page is. Any other path under Memento's
+    // prefixes may hold one too (a TimeMap format indice doesn't serve, say),
+    // so it is cut to the prefix.
+    let memento = super::memento::ROUTES
+        .into_iter()
+        .chain(super::memento::PREFIXES);
+    for prefix in memento {
         if path.len() > prefix.len() && path.starts_with(prefix) {
             return format!("{prefix}…").into();
         }
@@ -210,8 +215,16 @@ pub(crate) fn fuzz_request(path: &str, query: Option<&str>, value: &str) {
     let logged = loggable_path(path);
     for prefix in super::memento::ROUTES {
         let _ = super::memento::memento_url(path, query, prefix);
+    }
+    // Past a Memento prefix the log keeps at most a route's format segment
+    // (`link/`), whatever follows.
+    for prefix in super::memento::PREFIXES {
         if path.len() > prefix.len() && path.starts_with(prefix) {
-            assert_eq!(logged, format!("{prefix}…"), "{path:?}");
+            let kept = logged.strip_suffix('…');
+            assert!(
+                kept.is_some_and(|k| path.starts_with(k) && k.len() <= prefix.len() + "link/".len()),
+                "{path:?} logged as {logged:?}"
+            );
         }
     }
     if replay_shaped(path).is_some() {

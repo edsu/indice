@@ -327,7 +327,7 @@ link: <https://arcg.is/1zLCSC4>; rel="original", <https://archive.example.org/ap
 
 They are sent only when that crawl holds a capture of that URL at that exact second, since they claim one. A replay link with a shorter time (`/crawl/5b865f64/2026/…`) opens the capture nearest it and is not a memento, and neither is a collection's replay page.
 
-A stored URL holding characters a URI can't (a space, non-ASCII, `"`, `<`, `>`) is written into these links percent-encoded. Because matching is exact, following such a link does not find the capture again. Crawlers record URLs already encoded, so this is rare.
+A stored URL holding characters a URI can't (a space, non-ASCII, `"`, `<`, `>`, a `%` that starts no escape) is written into these links percent-encoded, and so is a `#` in the TimeGate and TimeMap links, whose paths hold the URL. Because matching is exact, following such a link does not find the capture again. Crawlers record URLs already encoded, so this is rare.
 
 ## `GET /api/search`
 

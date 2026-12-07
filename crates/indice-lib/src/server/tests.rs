@@ -855,6 +855,13 @@ fn a_replay_path_is_logged_without_the_page() {
             "/api/timemap/json/https://www.climate.gov/",
             "/api/timemap/json/…",
         ),
+        // So does any other path under the Memento prefixes, routed or not.
+        (
+            "/api/timemap/cdxj/https://www.climate.gov/",
+            "/api/timemap/…",
+        ),
+        ("/api/timemap/https://www.climate.gov/", "/api/timemap/…"),
+        ("/api/timemap/link", "/api/timemap/…"),
     ] {
         assert_eq!(loggable_path(path), logged, "{path}");
     }
@@ -1983,6 +1990,11 @@ fn a_stored_url_is_escaped_only_where_a_uri_cannot_hold_it() {
     );
     let escaped = "https://ex.test/s?q=a+b&r=%20c#top";
     assert_eq!(memento::uri_escape(escaped), escaped);
+    // A `%` that starts no escape is one itself.
+    assert_eq!(
+        memento::uri_escape("https://ex.test/100%-off?q=50%&r=%2"),
+        "https://ex.test/100%25-off?q=50%25&r=%252"
+    );
 }
 
 #[test]
@@ -2023,6 +2035,7 @@ fn the_request_fuzz_entry_reads_each_kind_of_path() {
         "/api/timemap/link/https://ex.test/\x00\x0020250401120000",
         "/collection/c/https:/ex.test/a\0\0",
         "/api/timegate/\0\0",
+        "/api/timemap/cdxj/https://ex.test/\0\0",
         "",
     ] {
         crate::fuzz::request(input.as_bytes());

@@ -560,12 +560,40 @@ async fn a_memento_page_still_serves_when_the_index_is_unreadable() {
 #[tokio::test]
 async fn a_non_ascii_tail_is_a_404_not_a_failure() {
     let tmp = home();
+    let mut sent = 0;
     for uri in ["/api/timegate/abcde%C3%A9x", "/api/timegate/abcdeéx"] {
         let req = Request::builder().uri(uri).body(Body::empty());
         let Ok(req) = req else { continue }; // the client refused to send it
         let resp = public_router(tmp.path()).oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        sent += 1;
     }
+    assert!(sent > 0, "no request was sent");
+}
+
+#[tokio::test]
+async fn a_fragment_stays_inside_the_url_a_route_link_names() {
+    // A client never sends a fragment, so a stored URL that has one is named
+    // by the replay page of the URL without it.
+    let tmp = home();
+    let id = a_wacz_id(tmp.path());
+    index_page_at(tmp.path(), &id, "https://ex.test/#/about", "20200101000000");
+    let uri_m = memento(&id, "20200101000000", "https://ex.test/");
+    let (status, headers, _) = get(public_router(tmp.path()), path_of(&uri_m)).await;
+    assert_eq!(status, StatusCode::OK);
+    let link = headers["link"].to_str().unwrap();
+    assert!(
+        link.contains("<https://ex.test/#/about>; rel=\"original\""),
+        "{link}"
+    );
+    assert!(
+        link.contains("/api/timegate/https://ex.test/%23/about>"),
+        "{link}"
+    );
+    assert!(
+        link.contains("/api/timemap/link/https://ex.test/%23/about>"),
+        "{link}"
+    );
 }
 
 #[tokio::test]

@@ -30,6 +30,10 @@ const TIMEGATE: &str = "/api/timegate/";
 /// The routes' prefixes, each followed by a URL, which the log leaves out.
 pub(super) const ROUTES: [&str; 3] = [TIMEMAP_LINK, TIMEMAP_JSON, TIMEGATE];
 
+/// Where Memento lives: any path under these may hold a URL someone looked
+/// up, whether or not it names a route, so the log leaves out the rest.
+pub(super) const PREFIXES: [&str; 2] = ["/api/timemap/", TIMEGATE];
+
 /// The URL after `prefix` in a request's path, plus its query: the `{url}`
 /// of a Memento route, or `None` when there is none.
 ///
@@ -53,26 +57,31 @@ pub(super) fn memento_url(path: &str, query: Option<&str>, prefix: &str) -> Opti
 /// `url` with what a URI can't hold percent-encoded: controls, space,
 /// non-ASCII and the characters RFC 3986 leaves out. A stored URL is what its
 /// source gave, so it may hold them, and written raw into a `Link` header or
-/// a link-format TimeMap it would break the syntax. `%` is left alone, since
-/// a stored URL's escapes are its own.
+/// a link-format TimeMap it would break the syntax. A `%` that starts an
+/// escape is left alone, since a stored URL's escapes are its own; one that
+/// doesn't is encoded too.
 pub(super) fn uri_escape(url: &str) -> Cow<'_, str> {
-    let unsafe_byte = |b: u8| {
-        b <= b' '
-            || b >= 0x7f
-            || matches!(
-                b,
-                b'"' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'|' | b'}'
-            )
+    let b = url.as_bytes();
+    let unsafe_at = |i: usize| match b[i] {
+        b'%' => !(i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()),
+        c => {
+            c <= b' '
+                || c >= 0x7f
+                || matches!(
+                    c,
+                    b'"' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'|' | b'}'
+                )
+        }
     };
-    if !url.bytes().any(unsafe_byte) {
+    if !(0..b.len()).any(unsafe_at) {
         return Cow::Borrowed(url);
     }
     let mut out = String::with_capacity(url.len() + 8);
-    for b in url.bytes() {
-        if unsafe_byte(b) {
-            out.push_str(&format!("%{b:02X}"));
+    for (i, &c) in b.iter().enumerate() {
+        if unsafe_at(i) {
+            out.push_str(&format!("%{c:02X}"));
         } else {
-            out.push(b as char);
+            out.push(c as char);
         }
     }
     Cow::Owned(out)
@@ -140,9 +149,12 @@ pub(super) async fn mementos(
     })
 }
 
-/// The absolute address of a Memento route for `url`.
+/// The absolute address of a Memento route for `url`. The URL sits in this
+/// address's path, so its `#` is encoded too: left raw, it would end the
+/// address there, and a client would ask about a different URL.
 fn route(state: &AppState, prefix: &str, url: &str) -> String {
-    format!("{}{prefix}{}", state.origin, uri_escape(url))
+    let url = uri_escape(url).replace('#', "%23");
+    format!("{}{prefix}{url}", state.origin)
 }
 
 /// `GET /api/timemap/link/{url}`: every memento of `url` as
