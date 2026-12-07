@@ -20,6 +20,8 @@ on:
       - "crates/indice-lib/src/fuzz.rs"
       - "crates/indice-lib/src/server/assets.rs"
       - "crates/indice-lib/src/server/util.rs"
+      - "crates/indice-lib/src/server/memento.rs"
+      - "crates/indice-lib/src/server/catalog.rs"
       - "Cargo.lock"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
@@ -53,6 +55,7 @@ jobs:
           - target: html
           - target: markdown
           - target: byte_range
+          - target: request
           # Without debug assertions or AddressSanitizer: see fuzz/README.md.
           - target: search
             build: -O --sanitizer none

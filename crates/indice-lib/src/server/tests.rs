@@ -2012,3 +2012,19 @@ fn a_non_ascii_tail_is_read_without_panicking() {
         let _ = parse_replay_path(&path, None);
     }
 }
+
+/// The `request` fuzz target's entry, on the input that panicked before
+/// `repair_scheme_slash` compared bytes, and on a path of each kind it reads.
+#[test]
+fn the_request_fuzz_entry_reads_each_kind_of_path() {
+    for input in [
+        "/crawl/abc/2020/abcdeéx\0\0Wed, 01 Jan 2020 00:00:00 GMT",
+        "/api/timegate/abcdeéx\x00q=1\x002025",
+        "/api/timemap/link/https://ex.test/\x00\x0020250401120000",
+        "/collection/c/https:/ex.test/a\0\0",
+        "/api/timegate/\0\0",
+        "",
+    ] {
+        crate::fuzz::request(input.as_bytes());
+    }
+}

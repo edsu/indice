@@ -25,3 +25,14 @@ printf '[x](javascript:alert(1)) [y](&#106;avascript:1) ![i](data:x)\n' > corpus
 printf '<!doctype html><html lang="en"><head><title>T</title><meta name="description" content="d"><meta name="keywords" content="k"><meta name="author" content="a"><meta property="og:image" content="/i.png"></head><body><h1>H</h1><h2>S</h2><p>text <b>b</b></p><script>x()</script><style>p{}</style><noscript>n</noscript><img src="a.jpg"><img srcset="b.jpg 1x, c.jpg 2x"></body></html>' > corpus/html/1
 printf '<html><head><meta property="og:description" content="o"><meta property="article:author" content="r"><meta name="twitter:image" content="t.png"><table><tr><td><b><i>x</b>y</i><select><option>z</table>' > corpus/html/2
 cp seeds/image/* corpus/image/
+mkdir -p corpus/request
+i=0
+while IFS='|' read -r path query value; do
+    i=$((i + 1)); printf '%s\000%s\000%s' "$path" "$query" "$value" > "corpus/request/$i"
+done <<'EOF'
+/crawl/aeea520d/20250421164752/https://www.climate.gov/|q=1|Wed, 01 Jan 2020 00:00:00 GMT
+/collection/c/2025/https:/ex.test/a||2025-04-01
+/api/timegate/https://ex.test/s|q=a+b&r=%20c|Mon, 01 Jun 2026 00:00:00 GMT
+/api/timemap/link/http:/ex.test/||20250401120000
+/api/timemap/json/https://ex.test/%E2%9C%93||2025-04-01T12:00:00Z
+EOF

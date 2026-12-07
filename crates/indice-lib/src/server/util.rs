@@ -199,6 +199,28 @@ pub(super) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The parsers of what a client puts in a request, for the `request` fuzz
+/// target (`crate::fuzz::request`): a path and query as a replay page or a
+/// Memento route reads them, and a header value as `Accept-Datetime` or
+/// `/api/resolve`'s `datetime=` reads it. Beyond not panicking, the request
+/// log must never keep the URL a Memento route was asked about, nor a
+/// replayed page's.
+pub(crate) fn fuzz_request(path: &str, query: Option<&str>, value: &str) {
+    let _ = parse_replay_path(path, query);
+    let logged = loggable_path(path);
+    for prefix in super::memento::ROUTES {
+        let _ = super::memento::memento_url(path, query, prefix);
+        if path.len() > prefix.len() && path.starts_with(prefix) {
+            assert_eq!(logged, format!("{prefix}…"), "{path:?}");
+        }
+    }
+    if replay_shaped(path).is_some() {
+        assert!(logged.ends_with("/…"), "{path:?} logged as {logged:?}");
+    }
+    let _ = super::memento::parse_http_date(value);
+    let _ = super::catalog::parse_datetime(value);
+}
+
 /// The address that replays a whole collection, opening on `start` (a page's
 /// url and timestamp, usually `collection_default_page`). `None` without a
 /// start page: replay with no page to open shows nothing, so there is

@@ -87,6 +87,11 @@ When reviewing a change (ours or a PR), look for:
 * Dead code: code that once was used but is no longer.
 - **Test sufficiency.** Do unit *and* integration tests adequately cover the new
   code and its edge cases (error paths, fallbacks, boundaries)?
+- **Fuzz coverage.** A new public route, or new code that parses what a client
+  sends (a path, a query value, a header), is fed by a fuzz target in `fuzz/` in
+  the same change, and its source files are in the `paths:` filter of
+  `.github/workflows/fuzz.yml`. Check a rule, such as what the log keeps, as
+  well as that nothing panics.
 - **Docs that need updating** — `README.md`, `DESIGN.md`, `AGENTS.md`, the
   guides and Rust primer under `site/src/content/docs/`, CLI `--help`, or code
   comments.

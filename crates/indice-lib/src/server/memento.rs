@@ -37,7 +37,7 @@ pub(super) const ROUTES: [&str; 3] = [TIMEMAP_LINK, TIMEMAP_JSON, TIMEGATE];
 /// own escapes and so match a different URL than the one stored. The one
 /// repair is the `//` after the scheme, which something on the way may fold
 /// to one slash (`repair_scheme_slash`, as replay paths are repaired).
-fn memento_url(path: &str, query: Option<&str>, prefix: &str) -> Option<String> {
+pub(super) fn memento_url(path: &str, query: Option<&str>, prefix: &str) -> Option<String> {
     let mut url = path.strip_prefix(prefix)?.to_string();
     if url.is_empty() {
         return None;
