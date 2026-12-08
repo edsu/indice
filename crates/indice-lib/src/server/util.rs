@@ -147,16 +147,8 @@ pub(super) fn parse_replay_path(path: &str, query: Option<&str>) -> Option<Repla
         }
         _ => (String::new(), rest),
     };
-    // Something on the way may fold the `//` after the scheme to one slash.
     let mut url = url.to_string();
-    for scheme in ["http:/", "https:/"] {
-        if url.len() > scheme.len()
-            && url[..scheme.len()].eq_ignore_ascii_case(scheme)
-            && !url[scheme.len()..].starts_with('/')
-        {
-            url.insert(scheme.len(), '/');
-        }
-    }
+    repair_scheme_slash(&mut url);
     if let Some(q) = query {
         url.push('?');
         url.push_str(q);
@@ -172,16 +164,74 @@ pub(super) fn parse_replay_path(path: &str, query: Option<&str>) -> Option<Repla
     })
 }
 
+/// Put back the `//` after `http:` or `https:` that something on the way
+/// folded to one slash. Compared as bytes: a request target may hold any
+/// byte from 0x80 up, so slicing the string at the scheme's length could
+/// land inside a character and panic.
+pub(super) fn repair_scheme_slash(url: &mut String) {
+    for scheme in ["http:/", "https:/"] {
+        let b = url.as_bytes();
+        if b.len() > scheme.len()
+            && b[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
+            && b[scheme.len()] != b'/'
+        {
+            url.insert(scheme.len(), '/');
+        }
+    }
+}
+
 /// A request path as the log records it. A replay path names the page a
 /// reader is reading, so the log keeps only which crawl or collection, as it
 /// keeps a search's path and not its query. Anything shaped like one is cut,
 /// whether or not it would replay.
 pub(super) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    // A Memento route's path holds the URL someone looked up, so it is cut
+    // to the route, as a replayed page is. Any other path under Memento's
+    // prefixes may hold one too (a TimeMap format indice doesn't serve, say),
+    // so it is cut to the prefix.
+    let memento = super::memento::ROUTES
+        .into_iter()
+        .chain(super::memento::PREFIXES);
+    for prefix in memento {
+        if path.len() > prefix.len() && path.starts_with(prefix) {
+            return format!("{prefix}…").into();
+        }
+    }
     match replay_shaped(path) {
         Some((ReplayKind::Crawl, id, _)) => format!("/crawl/{id}/…").into(),
         Some((ReplayKind::Collection, id, _)) => format!("/collection/{id}/…").into(),
         None => path.into(),
     }
+}
+
+/// The parsers of what a client puts in a request, for the `request` fuzz
+/// target (`crate::fuzz::request`): a path and query as a replay page or a
+/// Memento route reads them, and a header value as `Accept-Datetime` or
+/// `/api/resolve`'s `datetime=` reads it. Beyond not panicking, the request
+/// log must never keep the URL a Memento route was asked about, nor a
+/// replayed page's.
+pub(crate) fn fuzz_request(path: &str, query: Option<&str>, value: &str) {
+    let _ = parse_replay_path(path, query);
+    let logged = loggable_path(path);
+    for prefix in super::memento::ROUTES {
+        let _ = super::memento::memento_url(path, query, prefix);
+    }
+    // Past a Memento prefix the log keeps at most a route's format segment
+    // (`link/`), whatever follows.
+    for prefix in super::memento::PREFIXES {
+        if path.len() > prefix.len() && path.starts_with(prefix) {
+            let kept = logged.strip_suffix('…');
+            assert!(
+                kept.is_some_and(|k| path.starts_with(k) && k.len() <= prefix.len() + "link/".len()),
+                "{path:?} logged as {logged:?}"
+            );
+        }
+    }
+    if replay_shaped(path).is_some() {
+        assert!(logged.ends_with("/…"), "{path:?} logged as {logged:?}");
+    }
+    let _ = super::memento::parse_http_date(value);
+    let _ = super::catalog::parse_datetime(value);
 }
 
 /// The address that replays a whole collection, opening on `start` (a page's

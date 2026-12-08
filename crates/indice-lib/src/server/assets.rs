@@ -237,6 +237,12 @@ pub(super) async fn replay_page(
         Ok(m) => m,
         Err(e) => return error_response(&l10n, e).into_response(),
     };
+    // A crawl replay page naming a capture the crawl holds is its memento.
+    let memento = if target.kind == ReplayKind::Crawl {
+        super::memento::memento_headers(&state, &target.id, &target.ts, &target.url).await
+    } else {
+        Vec::new()
+    };
     let context = if target.kind == ReplayKind::Crawl {
         let Some(w) = manifest.wacz_by_id(&target.id) else {
             return not_found(&l10n, "error-crawl-not-found");
@@ -291,7 +297,9 @@ pub(super) async fn replay_page(
         use sha2::Digest;
         sha2::Sha256::digest(html.as_bytes()).into()
     };
-    serve_bytes(html.into_bytes().into(), &hash, "viewer.html", &headers)
+    let mut resp = serve_bytes(html.into_bytes().into(), &hash, "viewer.html", &headers);
+    resp.headers_mut().extend(memento);
+    resp
 }
 
 /// The viewer's page: `template` with each slot filled.

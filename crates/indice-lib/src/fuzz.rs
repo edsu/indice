@@ -158,6 +158,21 @@ pub fn byte_range(data: &[u8]) {
     }
 }
 
+/// What anyone can put in a request: a path, a query and a header value,
+/// separated by NUL bytes, as the replay page, the Memento routes and the
+/// date parameters read them. A target is a `str` once the `http` crate has
+/// parsed it, so input that isn't UTF-8 is skipped.
+pub fn request(data: &[u8]) {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    let mut parts = text.splitn(3, '\0');
+    let path = parts.next().unwrap_or_default();
+    let query = parts.next().filter(|q| !q.is_empty());
+    let value = parts.next().unwrap_or_default();
+    crate::server::fuzz_request(path, query, value);
+}
+
 /// Curator Markdown rendered for every visitor, which must not be able to
 /// run script in their browser: see [`unsafe_html`].
 pub fn markdown(data: &[u8]) {

@@ -46,6 +46,8 @@ pub(super) fn same_for_every_language(method: &Method, path: &str) -> bool {
         "/files/",
         "/thumb/",
         "/collection-thumb/",
+        "/api/timemap/",
+        "/api/timegate/",
     ];
     const EXACT: &[&str] = &["/health", "/robots.txt", "/replay-frame", "/api/search"];
     if PREFIXES.iter().any(|p| path.starts_with(p)) || EXACT.contains(&path) {

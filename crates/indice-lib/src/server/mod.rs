@@ -49,6 +49,7 @@ mod i18n;
 mod imports;
 mod limits;
 mod manage;
+mod memento;
 mod pages;
 mod presigned;
 mod util;
@@ -72,6 +73,7 @@ pub use util::human_size;
 
 // For the fuzz targets (`crate::fuzz`), which reach no further into `server`.
 pub(crate) use assets::parse_byte_range;
+pub(crate) use util::fuzz_request;
 pub(crate) use util::MAX_QUERY_LEN;
 
 /// Who is trusted, which is the only question that separates indice's two
@@ -833,6 +835,9 @@ fn build_routers(
         .route("/api/collections/{id}", get(collection_api))
         .route("/api/crawls/{id}", get(crawl_api))
         .route("/api/resolve", get(resolve_api))
+        .route("/api/timemap/link/{*url}", get(memento::timemap_link))
+        .route("/api/timemap/json/{*url}", get(memento::timemap_json))
+        .route("/api/timegate/{*url}", get(memento::timegate))
         // Any other `/api/` GET: a JSON 404, as the routes above answer.
         .route("/api/{*rest}", get(api_no_route))
         // Public read of page annotations (display is public; writes are gated below).

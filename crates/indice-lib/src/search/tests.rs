@@ -1839,3 +1839,22 @@ fn captures_returns_every_match() {
     idx.commit().unwrap();
     assert_eq!(idx.captures("https://ex.test/a").unwrap().len(), 1500);
 }
+
+#[test]
+fn page_urls_at_reads_one_crawl_at_one_second() {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    for (url, ts, crawl) in [
+        ("https://ex.test/a", "20240101000000", "c1"),
+        ("https://ex.test/b", "20240101000000", "c1"),
+        ("https://ex.test/c", "20250101000000", "c1"),
+        ("https://ex.test/d", "20240101000000", "c2"),
+    ] {
+        idx.index_page(&capture(url, ts, crawl, "one")).unwrap();
+    }
+    idx.commit().unwrap();
+    let mut urls = idx.page_urls_at("c1", "20240101000000").unwrap();
+    urls.sort();
+    assert_eq!(urls, ["https://ex.test/a", "https://ex.test/b"]);
+    assert!(idx.page_urls_at("c3", "20240101000000").unwrap().is_empty());
+}

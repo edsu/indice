@@ -290,7 +290,7 @@ pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord 
         api_version: 1,
         collection_count: manifest.collections.len(),
         crawl_count: manifest.waczs.len(),
-        capabilities: vec!["search", "resolve"],
+        capabilities: vec!["search", "resolve", "memento"],
         base_url: origin.clone(),
         endpoints: Endpoints {
             collections: format!("{origin}/api/collections"),
@@ -734,7 +734,7 @@ pub(super) fn parse_datetime(s: &str) -> Option<OffsetDateTime> {
 }
 
 /// A 14-digit timestamp as a time, or `None` if it isn't one.
-fn digits_datetime(ts: &str) -> Option<OffsetDateTime> {
+pub(super) fn digits_datetime(ts: &str) -> Option<OffsetDateTime> {
     if ts.len() != 14 || !ts.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
