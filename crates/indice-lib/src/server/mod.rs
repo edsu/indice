@@ -685,6 +685,28 @@ fn build_routers(
     crate::config::Config::check_upload_limits(home)?;
     // An unsupported `site.language` stops startup too, listing what is shipped.
     home_config.site.language()?;
+    // A value the web-archive.txt schema would refuse stops startup too, since
+    // a descriptor that fails validation is worse than none. One that's
+    // incomplete leaves the descriptor off, saying what to add.
+    let config_path = crate::config::Config::path(home);
+    if let Some(wa) = &home_config.web_archive {
+        wa.check(&config_path)?;
+    }
+    let missing = home_config.web_archive.as_ref().map_or_else(
+        || crate::config::WebArchiveConfig::default().missing(),
+        |wa| wa.missing(),
+    );
+    let _web_archive = if missing.is_empty() {
+        home_config.web_archive.clone()
+    } else {
+        tracing::info!(
+            "web-archive.txt: off (missing {}). To publish it, add to {}:\n{}",
+            missing.join(", "),
+            config_path.display(),
+            crate::config::web_archive_section(&crate::config::generate_archive_id())
+        );
+        None
+    };
     // Resolved strictly here, so a mistake in `llm:` or `describe:` stops the
     // server at startup rather than at a curator's first draft.
     let drafting = home_config.llm_settings(home)?.map(|(llm, settings)| {

@@ -163,6 +163,34 @@ If the service needs an API key, put it in the `INDICE_LLM_API_KEY` environment 
 
 The `notice` uses the same safe Markdown as the site tagline. `indice config` shows the model and service in force, and whether a notice is set. A mistake in either section, such as `describe:` without `llm:`, a missing endpoint or model, or a `prompt_file` that can't be read, is reported when you use it.
 
+## Publishing web-archive.txt
+
+indice can publish a [web-archive.txt](https://github.com/overbrowsing/web-archive.txt) descriptor at `/.well-known/web-archive.txt`, a small file saying who runs the archive, what it holds and how to query it, for programs that look for one. Most of it comes from the instance itself: the site name, the address, the collections and their dates, and the API's addresses (see [the API reference](/docs/reference/api/)). The rest, which indice can't know, comes from a `web_archive:` section:
+
+```yaml
+web_archive:
+  # 2 to 6 lowercase letters or digits naming the archive. Keep it once
+  # published: a new id reads as a new archive.
+  id: k3x9q2
+  organisation:
+    # What kind of organisation runs it: university, nonprofit, government,
+    # community, ...
+    type: community
+    # Its name. Omit to use site.name.
+    name: Riverside Library
+    # ISO 3166 country or region codes.
+    location: [US, US-CA]
+    website: https://riverside.example.org
+  # How it collects: selective, thematic, event, bulk, ...
+  crawl: [selective]
+  # The basis it collects under: voluntary, research, legal_deposit, ...
+  authority: voluntary
+  email: archive@riverside.example.org
+  established: 2019
+```
+
+`id`, `organisation.type`, `crawl` and `authority` are required. Without all four the descriptor isn't served, and `indice serve` says at startup what is missing and prints a section to paste in, with a new id. The values the specification constrains are checked at startup, and a wrong one stops the server with the setting's name: `id` must be 2 to 6 lowercase letters or digits, `established` a four-digit year (`2019` or `"2019"`), `email` an address, and `organisation.website` an `http://` or `https://` URL. The types, `crawl` and `authority` are published as you write them, since the specification's lists of values are examples rather than a closed set.
+
 ## `users.yaml`
 
 This file says who may do what when indice runs behind an auth proxy. It is separate from `config.yaml` because `config.yaml` tunes the index and `users.yaml` grants privilege. If you use version control, commit it alongside your finding aids.
