@@ -64,7 +64,11 @@ pub(super) async fn homepage(
         sites: browse_links(&overview, "site", "site", 8, false),
     };
 
-    views::home(&cards, &browse, &chrome).into_response()
+    let mut resp = views::home(&cards, &browse, &chrome).into_response();
+    if let Some((k, v)) = super::web_archive::service_desc(&state) {
+        resp.headers_mut().insert(k, v);
+    }
+    resp
 }
 
 /// Build homepage browse links from one facet dimension: `field` is the facet

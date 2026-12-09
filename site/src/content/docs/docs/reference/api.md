@@ -54,6 +54,57 @@ curl 'https://archive.example.org/api/'
 - `capabilities`: what the instance serves beyond these records. `memento` means the [Memento](#memento) routes below, which take a URL in their path and so are not listed in `endpoints`.
 - `base_url`: the URL every other URL in the API starts with.
 
+## `GET /.well-known/web-archive.txt`
+
+A [web-archive.txt](https://github.com/overbrowsing/web-archive.txt) descriptor (version 0.1): who runs the instance, what it holds, and the addresses of its Memento routes, in TOML, for programs that discover web archives. It is served when `config.yaml` has a complete [`web_archive:` section](/docs/reference/configuration/#publishing-web-archivetxt), which the starter `config.yaml` does, and is a `404` otherwise. When it is served, the homepage and `GET /api/` carry `Link: </.well-known/web-archive.txt>; rel="service-desc"`.
+
+From a workstation with one collection, just after its first start:
+
+```sh
+curl 'http://localhost:9123/.well-known/web-archive.txt'
+```
+
+```toml
+version = "0.1"
+last_updated = "2026-12-09"
+
+[archive]
+id = "gj5w5h"
+name = "indice"
+website = "http://localhost:9123"
+
+[archive.organisation]
+name = "indice"
+type = "community"
+
+[archive.scope]
+crawl = ["selective"]
+authority = { type = "voluntary" }
+coverage = "2026-06-09/2026-06-09"
+collections = [
+  { id = "riverside-news", name = "Riverside News", coverage = "2026-06-09/2026-06-09" },
+]
+
+[api]
+documentation = "https://indice.page/docs/reference/api/"
+
+[api.memento]
+timemap = { endpoint = "http://localhost:9123/api/timemap/link/{url}", access = "online" }
+timegate = { endpoint = "http://localhost:9123/api/timegate/{datetime}/{url}", access = "online" }
+
+[replay]
+rewritten = "http://localhost:9123/api/timegate/{datetime}/{url}"
+```
+
+- **`last_updated`**: the day `config.yaml`, the manifest or a collection's finding aid last changed.
+- **`[archive]`**: `id`, `email` and `established` from `web_archive:`; `name` is the site's name and `website` the base URL.
+- **`[archive.organisation]`**: from `web_archive.organisation`; `name` is the site's name unless set.
+- **`[archive.scope]`**: `crawl` and `authority` from `web_archive:`. `coverage` runs from the first capture to the last, for the instance and for each collection, and is left out when any crawl it covers was indexed without capture dates, since a range over the rest could be narrower than what the archive holds.
+- **`[api]`**: `rate_limit = true` on a server, which [limits](#rate-limits) every client; a workstation has no limits and leaves the key out.
+- **`[api.memento]` and `[replay]`**: the [TimeMap](#get-apitimemaplinkurl) and the [TimeGate](#memento). The replay template is the TimeGate, which redirects to the capture nearest `{datetime}` (14 digits, or fewer) in the replay viewer.
+
+Keys with no value are left out. On a server the answer carries `Access-Control-Allow-Origin: *`, as the records do.
+
 ## `GET /api/collections`
 
 Every collection, as the homepage's cards show them.

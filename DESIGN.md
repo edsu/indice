@@ -137,6 +137,7 @@ it still resolves.
 |---|---|
 | `GET /` | Homepage: search box, browse-by-facet entry points, and the collection overview |
 | `GET /health` | Liveness/readiness probe (200 + `ok`); un-gated, for a reverse proxy / orchestrator |
+| `GET /.well-known/web-archive.txt` | The web-archive.txt descriptor, when `config.yaml` has a complete `web_archive:` section (see *The read-only JSON API*) |
 | `GET /search?q=...&page=N` | Server-rendered results with a facet sidebar, month timeline, snippets, and pagination |
 | `GET /collection/{id}` | Collection detail: metadata, a scoped facet overview, and member crawls |
 | `GET /crawl/{id}` | Crawl detail: provenance, file metadata, a scoped facet overview, and seed pages (a crawl is one WACZ) |
@@ -261,6 +262,22 @@ capture stored with no time has no datetime and so is no memento either
 (`a_capture_with_no_time_is_not_a_memento`). The log cuts the three routes' paths to the
 route, and any other path under `/api/timemap/` or `/api/timegate/` to that prefix
 (`loggable_path`), since the rest is the URL someone looked up.
+
+`/.well-known/web-archive.txt` (`server::web_archive`) describes all of this for programs
+that discover web archives: a web-archive.txt v0.1 descriptor in TOML, built on each
+request from the checked `web_archive:` settings (see *Operator config*), the manifest and
+the origin, so it can't go stale (`a_configured_server_publishes_its_descriptor`). It
+publishes the Memento routes as templates, and its `[replay]` template is the TimeGate,
+which redirects to the nearest capture's replay page, since indice's replay addresses need
+a crawl id that a client holding only a URL and a time doesn't have. Coverage comes from
+the manifest's capture dates, so the index isn't read, and is left out when any crawl it
+spans lacks them, because a range over the dated ones alone could understate what is held
+(`coverage_is_left_out_when_a_crawl_has_no_dates`). The TOML is written by hand, every
+value through `toml_string`, so a name holding quotes or newlines stays valid
+(`toml_strings_escape_what_toml_requires`). The route sits beside `/robots.txt`, outside
+the request limits, and the homepage and `GET /api/` point at it with
+`Link: rel="service-desc"` only when it is served
+(`without_a_web_archive_section_there_is_no_descriptor`).
 
 ---
 

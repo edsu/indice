@@ -53,6 +53,7 @@ mod memento;
 mod pages;
 mod presigned;
 mod util;
+mod web_archive;
 
 // Re-imported here so every submodule can reach its siblings' handlers and
 // helpers through a single `use super::*;`.
@@ -430,6 +431,10 @@ struct AppState {
     /// workstation, which is the address its browser opens. An annotation's id
     /// is a URL under it.
     origin: String,
+    /// `config.yaml`'s `web_archive:` section, checked at startup, when it is
+    /// complete enough to publish `/.well-known/web-archive.txt`; `None` turns
+    /// the descriptor and its `Link` header off.
+    web_archive: Option<crate::config::WebArchiveConfig>,
 }
 
 /// Import providers wired in by the binary (used only by the management UI).
@@ -696,7 +701,7 @@ fn build_routers(
         || crate::config::WebArchiveConfig::default().missing(),
         |wa| wa.missing(),
     );
-    let _web_archive = if missing.is_empty() {
+    let web_archive = if missing.is_empty() {
         home_config.web_archive.clone()
     } else {
         tracing::info!(
@@ -823,6 +828,7 @@ fn build_routers(
             (false, _, Some(site)) => site.0.clone(),
             _ => "http://localhost".to_string(),
         },
+        web_archive,
     });
 
     // Everything here answers from memory, the index, or an embedded asset, so
@@ -899,7 +905,10 @@ fn build_routers(
     // disallowed for a while. Both answer as long as the process does.
     let unlimited = Router::new()
         .route("/health", get(health))
-        .route("/robots.txt", get(|| async { headers::app_robots() }));
+        .route("/robots.txt", get(|| async { headers::app_robots() }))
+        // Beside robots.txt for the same reason: a program reading what an
+        // instance is should get an answer whenever it is up.
+        .route(web_archive::PATH, get(web_archive::web_archive_txt));
 
     // The write surface: the browser management UI plus its endpoints — add a
     // crawl (`index_location`, streaming progress over SSE), upload a WACZ, and
