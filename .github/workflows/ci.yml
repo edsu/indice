@@ -48,3 +48,12 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      # The spec's own validator, at a pinned commit, on the descriptor a
+      # test writes (tests/web_archive.rs). Node only, nothing installed. Its
+      # probes of the endpoints fail on indice.test, which it doesn't count.
+      - name: Validate web-archive.txt
+        run: |
+          git clone --quiet https://github.com/overbrowsing/web-archive.txt "$RUNNER_TEMP/web-archive.txt"
+          git -C "$RUNNER_TEMP/web-archive.txt" checkout --quiet 4858f7234fd0e25b10cd6634d538e34dc30eb5e6
+          node "$RUNNER_TEMP/web-archive.txt/bin/validator.js" target/tmp/web-archive.txt --0.1
