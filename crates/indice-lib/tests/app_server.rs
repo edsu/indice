@@ -97,3 +97,50 @@ async fn serve_on_listener_serves_over_a_real_socket_with_range_support() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn serving_a_home_without_config_writes_the_starter() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, "Starter").unwrap();
+    std::fs::write(tmp.path().join("users.yaml"), "users: []\n").unwrap();
+    assert!(!tmp.path().join("config.yaml").exists());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let replay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = indice_lib::server::ServerConfig::new(indice_lib::server::Access::proxy(
+        "x-forwarded-email",
+        "secret-the-test-never-sends",
+    ));
+    config
+        .set_site_url(&format!("http://127.0.0.1:{port}"))
+        .unwrap();
+    config.replay_origin = Some(indice_lib::server::ReplayOrigin::for_listener(
+        replay.local_addr().unwrap(),
+    ));
+    let home = tmp.path().to_path_buf();
+    let server = tokio::spawn(async move {
+        indice_lib::server::serve_on_listeners(
+            listener,
+            replay,
+            &home,
+            None,
+            config,
+            indice_lib::server::Providers::default(),
+        )
+        .await
+    });
+
+    // Once the server answers, it has started, and the starter is written.
+    let health_url = format!("http://127.0.0.1:{port}/health");
+    let status = tokio::task::spawn_blocking(move || {
+        ureq::get(&health_url).call().unwrap().status().as_u16()
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, 200);
+    let text = std::fs::read_to_string(tmp.path().join("config.yaml")).expect("starter written");
+    assert!(text.contains("web_archive:"), "{text}");
+
+    server.abort();
+}

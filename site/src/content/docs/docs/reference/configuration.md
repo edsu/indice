@@ -5,6 +5,8 @@ description: "The optional home-level config.yaml: index footprint, how much of 
 
 An optional `<home>/config.yaml` holds home-level settings. The file is optional and every field has a default, so you only write the knobs you want to change; unknown keys are ignored (the file can grow over time). Run `indice config` to print the resolved values (your file merged over the defaults).
 
+When `indice serve` starts in a home with no `config.yaml`, it writes one: every setting, commented out at its default with a line on what it does, and a live [`web_archive:` section](#publishing-web-archivetxt) with a new archive id. The startup log says so. indice never changes a `config.yaml` that is already there, including one it wrote.
+
 ```yaml
 index:
   # Bytes of page body text STORED per document for snippets, in KiB. The full

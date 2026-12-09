@@ -8,8 +8,11 @@
 //!
 //! It carries index tuning — the stored-body cap that trades snippet depth for
 //! on-disk size (the "frugality" knob), see the size/scale model in DESIGN.md —
-//! the limits on what the browser write surface may add to the archive, and
-//! the site's name and tagline.
+//! the limits on what the browser write surface may add to the archive, the
+//! site's name and tagline, and what the web-archive.txt descriptor publishes.
+//!
+//! indice writes the file only once, as a starter in a home that has none
+//! ([`Config::write_starter`]); after that it is the operator's.
 
 use std::path::{Path, PathBuf};
 
@@ -327,6 +330,13 @@ pub fn web_archive_section(id: &str) -> String {
     )
 }
 
+/// The `config.yaml` indice writes into a home that has none: every setting,
+/// commented out at its default, and a live [`web_archive_section`] holding
+/// `id`. `the_starter_names_every_setting` keeps it in step with [`Config`].
+pub fn starter_config(id: &str) -> String {
+    include_str!("config_starter.yaml").replace("{web_archive}\n", &web_archive_section(id))
+}
+
 /// Index tuning — currently the stored-body cap (the "frugality" lever).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -412,6 +422,29 @@ impl Config {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
         serde_saphyr::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Write [`starter_config`] to `<home>/config.yaml` with a new archive id,
+    /// if there is no file there. Returns the id when it wrote the file and
+    /// `None` when one was already there, which it never touches: the file is
+    /// the operator's once it exists. `create_new` makes the check and the
+    /// write one step, so a file appearing in between is not overwritten.
+    pub fn write_starter(home: &Path) -> Result<Option<String>> {
+        use std::io::Write;
+        let path = Self::path(home);
+        let id = generate_archive_id();
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        };
+        file.write_all(starter_config(&id).as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(Some(id))
     }
 
     /// Check the `uploads:` section strictly, for the server to call at startup.
@@ -1049,8 +1082,70 @@ mod tests {
         assert!(wa.missing().is_empty(), "{:?}", wa.missing());
         assert_eq!(wa.id.as_deref(), Some("k3x9q2"));
         wa.check(Path::new("config.yaml")).unwrap();
-        // A generated id can be all digits, which YAML would read as a number.
+        // A generated id can be all digits, which YAML could read as a number.
         let cfg: Config = serde_saphyr::from_str(&web_archive_section("123456")).unwrap();
         assert_eq!(cfg.web_archive.unwrap().id.as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn write_starter_creates_a_config_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let id = Config::write_starter(tmp.path()).unwrap().expect("written");
+        let first = std::fs::read_to_string(Config::path(tmp.path())).unwrap();
+        let wa = Config::load(tmp.path()).unwrap().web_archive.unwrap();
+        assert_eq!(wa.id.as_deref(), Some(id.as_str()));
+        assert!(wa.missing().is_empty(), "{:?}", wa.missing());
+        wa.check(&Config::path(tmp.path())).unwrap();
+        assert_eq!(Config::write_starter(tmp.path()).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(Config::path(tmp.path())).unwrap(),
+            first
+        );
+    }
+
+    #[test]
+    fn write_starter_leaves_an_existing_config_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(Config::path(tmp.path()), "index: {}\n").unwrap();
+        assert_eq!(Config::write_starter(tmp.path()).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(Config::path(tmp.path())).unwrap(),
+            "index: {}\n"
+        );
+    }
+
+    #[test]
+    fn write_starter_reports_a_home_it_cannot_write() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert!(Config::write_starter(&tmp.path().join("no/such/dir")).is_err());
+    }
+
+    #[test]
+    fn the_starter_names_every_setting() {
+        // Every key Config has, nested ones included, appears in the starter,
+        // commented out or live, so the file documents the whole of config.yaml.
+        fn walk(v: &serde_json::Value, text: &str, missing: &mut Vec<String>) {
+            if let Some(map) = v.as_object() {
+                for (k, child) in map {
+                    if !text.contains(&format!("{k}:")) {
+                        missing.push(k.clone());
+                    }
+                    walk(child, text, missing);
+                }
+            }
+        }
+        let full = Config {
+            llm: Some(LlmConfig::default()),
+            describe: Some(DescribeConfig::default()),
+            web_archive: Some(WebArchiveConfig::default()),
+            ..Default::default()
+        };
+        let mut missing = Vec::new();
+        walk(
+            &serde_json::to_value(&full).unwrap(),
+            &starter_config("k3x9q2"),
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "not in the starter: {missing:?}");
     }
 }

@@ -1254,6 +1254,20 @@ pub async fn serve_on_listeners(
              own origin that script could act as whoever replays it."
         );
     }
+    // Here rather than in `build_routers`: `router()` builds servers for tests
+    // and embedders, and must not write into the homes it is given. A home it
+    // can't write still serves, with the descriptor off.
+    let config_path = crate::config::Config::path(home);
+    match crate::config::Config::write_starter(home) {
+        Ok(Some(id)) => tracing::info!(
+            "wrote {} with a web_archive: section (id {id}), so \
+             /.well-known/web-archive.txt is published. Check web_archive.organisation.type, \
+             crawl and authority, which are guesses.",
+            config_path.display()
+        ),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("could not write a starter {}: {e:#}", config_path.display()),
+    }
     let origin = config.replay_origin.clone();
     let Routers { app, replay } = build_routers(home, resolver, config, providers)?;
     if let Some(origin) = origin {
