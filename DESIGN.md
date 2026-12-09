@@ -148,7 +148,7 @@ it still resolves.
 | `GET /api/crawls/{id}` | One crawl as JSON, as its page shows it |
 | `GET /api/resolve?url=` | Every capture of one exact URL across the instance's crawls, oldest first or nearest `datetime=` (see *The read-only JSON API*) |
 | `GET /api/timemap/link/{url}` · `/api/timemap/json/{url}` | A URL's Memento TimeMap, in link format or JSON (see *The read-only JSON API*) |
-| `GET /api/timegate/{url}` | A URL's Memento TimeGate: `302` to the capture nearest `Accept-Datetime`, or the newest |
+| `GET /api/timegate/{url}`, `/api/timegate/{datetime}/{url}` | A URL's Memento TimeGate: `302` to the capture nearest the path's time, else `Accept-Datetime`'s, else the newest |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -247,7 +247,15 @@ links percent-encoded where a URI can't hold it, a `%` that starts no escape inc
 too, or a client would cut the link there and ask about a different URL
 (`a_fragment_stays_inside_the_url_a_route_link_names`). `Accept-Datetime` is read only as
 an IMF-fixdate
-(`accept_datetime_is_read_only_as_an_http_date`). A URI-M is the crawl replay page,
+(`accept_datetime_is_read_only_as_an_http_date`). The TimeGate also takes its time in the
+path, `/api/timegate/{datetime}/{url}`, which is what a URL template such as
+web-archive.txt's can express. The time comes first because a URL starts with its scheme,
+or at least a host with a dot, while it can end in digits or hold them anywhere, so
+reading a first segment of bare digits never takes a URL's own
+(`memento::timegate_target`, `a_path_time_leaves_a_url_ending_in_digits_alone`). It is
+read as `/api/resolve` reads `datetime=` digits, and one that is no date is a `400`. A path
+time wins over the header, which is then not read at all, and only the header form sends
+`Vary: accept-datetime` (`a_path_time_wins_over_accept_datetime`). A URI-M is the crawl replay page,
 `/crawl/{id}/{ts}/{url}`, whose body is the viewer: replay happens in the browser, so
 indice can mark the page as a memento but cannot serve the archived bytes under it. The
 page sends `Memento-Datetime` and `Link` only when `SearchIndex::page_urls_at` finds a page

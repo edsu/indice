@@ -206,15 +206,25 @@ pub(super) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
 
 /// The parsers of what a client puts in a request, for the `request` fuzz
 /// target (`crate::fuzz::request`): a path and query as a replay page or a
-/// Memento route reads them, and a header value as `Accept-Datetime` or
-/// `/api/resolve`'s `datetime=` reads it. Beyond not panicking, the request
-/// log must never keep the URL a Memento route was asked about, nor a
-/// replayed page's.
+/// Memento route reads them, the TimeGate's path time included, and a header
+/// value as `Accept-Datetime` or `/api/resolve`'s `datetime=` reads it.
+/// Beyond not panicking, the request log must never keep the URL a Memento
+/// route was asked about, nor a replayed page's.
 pub(crate) fn fuzz_request(path: &str, query: Option<&str>, value: &str) {
     let _ = parse_replay_path(path, query);
     let logged = loggable_path(path);
     for prefix in super::memento::ROUTES {
         let _ = super::memento::memento_url(path, query, prefix);
+    }
+    if let Some(t) = super::memento::timegate_target(path, query) {
+        assert!(!t.url.is_empty(), "{path:?}");
+        if let Some(time) = &t.time {
+            assert!(
+                (1..=14).contains(&time.len()) && time.bytes().all(|b| b.is_ascii_digit()),
+                "{path:?} read a time of {time:?}"
+            );
+            let _ = super::catalog::parse_datetime(time);
+        }
     }
     // Past a Memento prefix the log keeps at most a route's format segment
     // (`link/`), whatever follows.

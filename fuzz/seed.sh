@@ -35,4 +35,7 @@ done <<'EOF'
 /api/timegate/https://ex.test/s|q=a+b&r=%20c|Mon, 01 Jun 2026 00:00:00 GMT
 /api/timemap/link/http:/ex.test/||20250401120000
 /api/timemap/json/https://ex.test/%E2%9C%93||2025-04-01T12:00:00Z
+/api/timegate/20200101/https://ex.test/a|q=1|Mon, 01 Jun 2026 00:00:00 GMT
+/api/timegate/20201399/http:/ex.test/||
+/api/timegate/20200101000000123/https://ex.test/2021|y=2020|
 EOF

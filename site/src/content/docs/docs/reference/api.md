@@ -350,7 +350,7 @@ The same TimeMap as JSON, in the shape Memento aggregators use, with times in IS
 }
 ```
 
-### `GET /api/timegate/{url}`
+### `GET /api/timegate/{url}` and `/api/timegate/{datetime}/{url}`
 
 A `302` to the capture nearest the time in the `Accept-Datetime` header, or to the newest capture without one. Captures as near as each other go to the earlier one, then to the crawl id, so the same question gets the same answer.
 
@@ -366,6 +366,20 @@ link: <https://arcg.is/1zLCSC4>; rel="original", <https://archive.example.org/ap
 ```
 
 `Accept-Datetime` is an HTTP date in its usual form, `Mon, 01 Jun 2026 00:00:00 GMT`. Anything else, the two older HTTP date forms included, is a `400`.
+
+The time can go in the path instead, before the URL, as Wayback-style digits: 4 to 14 of them in whole fields (`2026`, `202606`, `20260601`, … `20260601120000`), the rest filled from the start of that period. Digits past the 14th are dropped. This is the form the [web-archive.txt](#get-well-knownweb-archivetxt) `[replay]` template names, for clients that build an address rather than send a header.
+
+```sh
+curl -I 'http://localhost:9123/api/timegate/20260601/https://arcg.is/1zLCSC4'
+```
+
+```
+HTTP/1.1 302 Found
+location: http://localhost:9123/crawl/088ce6ca/20260609213416/https://arcg.is/1zLCSC4
+link: <https://arcg.is/1zLCSC4>; rel="original", <http://localhost:9123/api/timemap/link/https://arcg.is/1zLCSC4>; rel="timemap"; type="application/link-format"
+```
+
+A first path segment of 1 to 17 digits followed by a `/` is read as the time, and one that isn't a date, such as `20261399` or `20265`, is a `400`. A time in the path wins: `Accept-Datetime` isn't read, and the answer has no `vary: accept-datetime`, since it doesn't depend on the header. Digits anywhere else are part of the URL, so `/api/timegate/2020/https://ex.test/2021?y=2020` asks about `https://ex.test/2021?y=2020` near 2020.
 
 ### Mementos
 
