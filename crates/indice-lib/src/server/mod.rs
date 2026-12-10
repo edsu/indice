@@ -856,6 +856,10 @@ fn build_routers(
         .route("/collection-thumb/{id}", get(collection_thumb_handler))
         .route("/api", get(instance_api))
         .route("/api/", get(instance_api))
+        // Not beside `/robots.txt`: it reads the manifest and every finding
+        // aid, so it costs what `/api/` does, and a 503 here costs a reader
+        // nothing like what a refused robots.txt does.
+        .route(web_archive::PATH, get(web_archive::web_archive_txt))
         .route("/api/search", get(search_api))
         // The guarded POST to the same path, which creates a collection, is
         // in the management block below, as for /api/annotations.
@@ -905,10 +909,7 @@ fn build_routers(
     // disallowed for a while. Both answer as long as the process does.
     let unlimited = Router::new()
         .route("/health", get(health))
-        .route("/robots.txt", get(|| async { headers::app_robots() }))
-        // Beside robots.txt for the same reason: a program reading what an
-        // instance is should get an answer whenever it is up.
-        .route(web_archive::PATH, get(web_archive::web_archive_txt));
+        .route("/robots.txt", get(|| async { headers::app_robots() }));
 
     // The write surface: the browser management UI plus its endpoints — add a
     // crawl (`index_location`, streaming progress over SSE), upload a WACZ, and

@@ -172,6 +172,7 @@ pub struct WebArchiveConfig {
     /// `[archive.organisation]`: who runs the archive.
     pub organisation: OrganisationConfig,
     /// `[archive.scope] crawl`: how it collects, e.g. `selective`, `thematic`.
+    #[serde(deserialize_with = "one_or_many")]
     pub crawl: Vec<String>,
     /// `[archive.scope] authority`'s type: the basis it collects under, e.g.
     /// `voluntary`, `research`.
@@ -192,6 +193,7 @@ pub struct OrganisationConfig {
     /// `name`: defaults to `site.name`.
     pub name: Option<String>,
     /// `location`: ISO 3166 country or region codes, e.g. `[GB, GB-ENG]`.
+    #[serde(deserialize_with = "one_or_many")]
     pub location: Vec<String>,
     /// `website`: the organisation's own site, an http(s) URL.
     pub website: Option<String>,
@@ -221,7 +223,33 @@ fn given(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
+/// A list, or one value written without the brackets (`crawl: selective`),
+/// which is an easy slip in hand-edited YAML and would otherwise stop
+/// `Config::load`, and with it every command. No value reads as none.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Option::<OneOrMany>::deserialize(d)? {
+        None => Vec::new(),
+        Some(OneOrMany::One(v)) => vec![v],
+        Some(OneOrMany::Many(v)) => v,
+    })
+}
+
 impl WebArchiveConfig {
+    /// `established` as the descriptor writes it, or `None` when it is unset
+    /// or blank, as for the other settings.
+    pub fn established(&self) -> Option<String> {
+        self.established
+            .as_ref()
+            .map(Established::as_text)
+            .filter(|y| !y.is_empty())
+    }
+
     /// The required settings that are unset (or blank), in the order the
     /// descriptor names them. Empty means the descriptor can be served.
     pub fn missing(&self) -> Vec<&'static str> {
@@ -259,8 +287,7 @@ impl WebArchiveConfig {
                 );
             }
         }
-        if let Some(year) = &self.established {
-            let year = year.as_text();
+        if let Some(year) = self.established() {
             if !(year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())) {
                 anyhow::bail!(
                     "{path}: web_archive.established must be a four-digit year, not {year:?}"
@@ -268,12 +295,17 @@ impl WebArchiveConfig {
             }
         }
         if let Some(email) = given(&self.email) {
+            // The schema's `email` format, as its validator reads it:
+            // `^[^\s@]+@[^\s@]+\.[^\s@]+$`, so the host needs a dot with
+            // something either side.
             let ok = match email.split_once('@') {
                 Some((user, host)) => {
                     !user.is_empty()
-                        && !host.is_empty()
                         && !host.contains('@')
                         && !email.chars().any(char::is_whitespace)
+                        && host
+                            .char_indices()
+                            .any(|(i, c)| c == '.' && i > 0 && i + 1 < host.len())
                 }
                 None => false,
             };
@@ -282,8 +314,12 @@ impl WebArchiveConfig {
             }
         }
         if let Some(site) = given(&self.organisation.website) {
-            let scheme = site.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
-            if !matches!(scheme.as_deref(), Some("http" | "https")) {
+            // The schema's `^https?://.+$`: a lowercase scheme, and something
+            // after it.
+            let rest = site
+                .strip_prefix("https://")
+                .or_else(|| site.strip_prefix("http://"));
+            if !rest.is_some_and(|r| !r.is_empty() && !r.contains('\n')) {
                 anyhow::bail!(
                     "{path}: web_archive.organisation.website must be an http:// or https:// URL, \
                      not {site:?}"
@@ -1004,9 +1040,25 @@ mod tests {
             ),
             (complete("  email: nobody\n"), "web_archive.email"),
             (complete("  email: a b@x.org\n"), "web_archive.email"),
+            // The schema's email format wants a dot in the host.
+            (
+                complete("  email: archive@localhost\n"),
+                "web_archive.email",
+            ),
+            (complete("  email: archive@x.\n"), "web_archive.email"),
             (
                 "web_archive:\n  organisation:\n    type: community\n    website: ftp://x.org\n"
                     .to_string(),
+                "web_archive.organisation.website",
+            ),
+            // The schema's pattern is `^https?://.+$`: lowercase, and
+            // something after the scheme.
+            (
+                "web_archive:\n  organisation:\n    website: HTTPS://x.org\n".to_string(),
+                "web_archive.organisation.website",
+            ),
+            (
+                "web_archive:\n  organisation:\n    website: http://\n".to_string(),
                 "web_archive.organisation.website",
             ),
         ] {
@@ -1040,11 +1092,28 @@ mod tests {
     }
 
     #[test]
+    fn a_single_crawl_or_location_reads_as_a_list() {
+        let cfg: Config = serde_saphyr::from_str(
+            "web_archive:\n  crawl: selective\n  organisation:\n    location: GB\n",
+        )
+        .unwrap();
+        let wa = cfg.web_archive.unwrap();
+        assert_eq!(wa.crawl, ["selective"]);
+        assert_eq!(wa.organisation.location, ["GB"]);
+        // As a key with no value reads as unset.
+        let cfg: Config =
+            serde_saphyr::from_str("web_archive:\n  crawl:\n  organisation:\n    location:\n")
+                .unwrap();
+        let wa = cfg.web_archive.unwrap();
+        assert!(wa.crawl.is_empty() && wa.organisation.location.is_empty());
+    }
+
+    #[test]
     fn blank_web_archive_values_count_as_missing() {
         for yaml in [
             "web_archive:\n",
             "web_archive:\n  id:\n  authority: ''\n  crawl: []\n",
-            "web_archive:\n  id: '  '\n  organisation:\n    type: ''\n",
+            "web_archive:\n  id: '  '\n  organisation:\n    type: ''\n  established: ''\n",
         ] {
             let cfg: Config = serde_saphyr::from_str(yaml).unwrap();
             let wa = cfg.web_archive.unwrap_or_default();

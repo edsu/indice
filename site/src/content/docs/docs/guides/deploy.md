@@ -112,7 +112,7 @@ indice speaks to no identity provider and stores no passwords. oauth2-proxy brok
    YAML
    docker compose cp config.yaml indice:/data/config.yaml
    ```
-   Unlike `users.yaml`, this file is read only at startup, so after editing it later, run `docker compose restart indice`.
+   Unlike `users.yaml`, this file is read only at startup, so after editing it later, run `docker compose restart indice`. A `config.yaml` copied in takes the place of the starter one indice writes on its first start in a home without one, so the instance doesn't publish its [web-archive.txt](/docs/reference/configuration/#publishing-web-archivetxt) descriptor unless you add a `web_archive:` section to it.
 5. `SITE_ADDRESS=your-domain docker compose up -d`.
 
 Clicking **Log in** sends you to your issuer. After you authenticate you come back signed in, with the workroom chrome if `users.yaml` lists you as a curator or an admin. You may land on the homepage rather than the page you left, because the final hop carries the issuer's address as its referrer and indice will not redirect to an off-site one.

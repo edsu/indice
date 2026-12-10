@@ -108,8 +108,8 @@ fn descriptor(
     if let Some(email) = given(&wa.email) {
         let _ = writeln!(t, "email = {email}");
     }
-    if let Some(year) = &wa.established {
-        let _ = writeln!(t, "established = {}", q(&year.as_text()));
+    if let Some(year) = wa.established() {
+        let _ = writeln!(t, "established = {}", q(&year));
     }
     let _ = writeln!(t, "\n[archive.organisation]");
     let _ = writeln!(t, "name = {}", given(&org.name).unwrap_or_else(|| q(name)));

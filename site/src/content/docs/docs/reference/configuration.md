@@ -191,7 +191,7 @@ web_archive:
   established: 2019
 ```
 
-`id`, `organisation.type`, `crawl` and `authority` are required. Without all four the descriptor isn't served, and `indice serve` says at startup what is missing and prints a section to paste in, with a new id. The values the specification constrains are checked at startup, and a wrong one stops the server with the setting's name: `id` must be 2 to 6 lowercase letters or digits, `established` a four-digit year (`2019` or `"2019"`), `email` an address, and `organisation.website` an `http://` or `https://` URL. The types, `crawl` and `authority` are published as you write them, since the specification's lists of values are examples rather than a closed set.
+`id`, `organisation.type`, `crawl` and `authority` are required. Without all four the descriptor isn't served, and `indice serve` says at startup what is missing and prints a section to paste in, with a new id. The values the specification constrains are checked at startup, and a wrong one stops the server with the setting's name: `id` must be 2 to 6 lowercase letters or digits, `established` a four-digit year (`2019` or `"2019"`), `email` an address whose domain has a dot, and `organisation.website` a URL starting with a lowercase `http://` or `https://`. A setting left empty counts as unset, and `crawl` or `location` can be a single value without the brackets. The types, `crawl` and `authority` are published as you write them, since the specification's lists of values are examples rather than a closed set.
 
 ## `users.yaml`
 

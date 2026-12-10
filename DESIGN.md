@@ -282,8 +282,9 @@ the manifest's capture dates, so the index isn't read, and is left out when any 
 spans lacks them, because a range over the dated ones alone could understate what is held
 (`coverage_is_left_out_when_a_crawl_has_no_dates`). The TOML is written by hand, every
 value through `toml_string`, so a name holding quotes or newlines stays valid
-(`toml_strings_escape_what_toml_requires`). The route sits beside `/robots.txt`, outside
-the request limits, and the homepage and `GET /api/` point at it with
+(`toml_strings_escape_what_toml_requires`). The route is limited like the other reads, not
+left beside `/robots.txt`, since each request reads the manifest and the finding aids
+(`the_descriptor_is_limited_like_other_reads`), and the homepage and `GET /api/` point at it with
 `Link: rel="service-desc"` only when it is served
 (`without_a_web_archive_section_there_is_no_descriptor`).
 
