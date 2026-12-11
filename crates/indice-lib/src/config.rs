@@ -8,8 +8,11 @@
 //!
 //! It carries index tuning — the stored-body cap that trades snippet depth for
 //! on-disk size (the "frugality" knob), see the size/scale model in DESIGN.md —
-//! the limits on what the browser write surface may add to the archive, and
-//! the site's name and tagline.
+//! the limits on what the browser write surface may add to the archive, the
+//! site's name and tagline, and what the web-archive.txt descriptor publishes.
+//!
+//! indice writes the file only once, as a starter in a home that has none
+//! ([`Config::write_starter`]); after that it is the operator's.
 
 use std::path::{Path, PathBuf};
 
@@ -65,6 +68,9 @@ pub struct Config {
     pub describe: Option<DescribeConfig>,
     /// A web analytics service's snippet, for the app origin's pages.
     pub analytics: AnalyticsConfig,
+    /// Who runs the archive and how it collects, published as
+    /// `/.well-known/web-archive.txt`. Absent means the descriptor is off.
+    pub web_archive: Option<WebArchiveConfig>,
     // Future sections (CSS override, theming, …) slot in here; older/newer
     // homes ignore keys they don't know.
 }
@@ -148,6 +154,223 @@ pub struct AnalyticsConfig {
     /// `https://plausible.io`, which the app's Content-Security-Policy then
     /// allows.
     pub origins: Vec<String>,
+}
+
+/// What the archive says about itself in its
+/// [web-archive.txt](https://github.com/overbrowsing/web-archive.txt)
+/// descriptor: the facts indice can't derive. The descriptor is served only
+/// when [`missing`](Self::missing) is empty, and the values the spec's schema
+/// constrains are checked by [`check`](Self::check) when the server starts.
+/// The types, `crawl` and `authority` are free strings, published as written:
+/// the spec's lists of values are examples, not a closed set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebArchiveConfig {
+    /// `[archive] id`: 2 to 6 lowercase letters or digits naming the archive.
+    /// Keep it once published; a new id is a new archive.
+    pub id: Option<String>,
+    /// `[archive.organisation]`: who runs the archive.
+    pub organisation: OrganisationConfig,
+    /// `[archive.scope] crawl`: how it collects, e.g. `selective`, `thematic`.
+    #[serde(deserialize_with = "one_or_many")]
+    pub crawl: Vec<String>,
+    /// `[archive.scope] authority`'s type: the basis it collects under, e.g.
+    /// `voluntary`, `research`.
+    pub authority: Option<String>,
+    /// `[archive] email`: a contact address.
+    pub email: Option<String>,
+    /// `[archive] established`: the year the archive began.
+    pub established: Option<Established>,
+}
+
+/// `[archive.organisation]` in the descriptor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrganisationConfig {
+    /// `type`: e.g. `university`, `nonprofit`, `community`.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    /// `name`: defaults to `site.name`.
+    pub name: Option<String>,
+    /// `location`: ISO 3166 country or region codes, e.g. `[GB, GB-ENG]`.
+    #[serde(deserialize_with = "one_or_many")]
+    pub location: Vec<String>,
+    /// `website`: the organisation's own site, an http(s) URL.
+    pub website: Option<String>,
+}
+
+/// A year as YAML may give it: `2026` reads as a number, `"2026"` as a
+/// string, and someone writing either means the same thing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Established {
+    Year(u64),
+    Text(String),
+}
+
+impl Established {
+    /// The year as the descriptor writes it, a string.
+    pub fn as_text(&self) -> String {
+        match self {
+            Established::Year(y) => y.to_string(),
+            Established::Text(t) => t.trim().to_string(),
+        }
+    }
+}
+
+/// `v` if it holds more than whitespace.
+fn given(v: &Option<String>) -> Option<&str> {
+    v.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+/// A list, or one value written without the brackets (`crawl: selective`),
+/// which is an easy slip in hand-edited YAML and would otherwise stop
+/// `Config::load`, and with it every command. No value reads as none.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Option::<OneOrMany>::deserialize(d)? {
+        None => Vec::new(),
+        Some(OneOrMany::One(v)) => vec![v],
+        Some(OneOrMany::Many(v)) => v,
+    })
+}
+
+impl WebArchiveConfig {
+    /// `established` as the descriptor writes it, or `None` when it is unset
+    /// or blank, as for the other settings.
+    pub fn established(&self) -> Option<String> {
+        self.established
+            .as_ref()
+            .map(Established::as_text)
+            .filter(|y| !y.is_empty())
+    }
+
+    /// The required settings that are unset (or blank), in the order the
+    /// descriptor names them. Empty means the descriptor can be served.
+    pub fn missing(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if given(&self.id).is_none() {
+            missing.push("web_archive.id");
+        }
+        if given(&self.organisation.kind).is_none() {
+            missing.push("web_archive.organisation.type");
+        }
+        if !self.crawl.iter().any(|c| !c.trim().is_empty()) {
+            missing.push("web_archive.crawl");
+        }
+        if given(&self.authority).is_none() {
+            missing.push("web_archive.authority");
+        }
+        missing
+    }
+
+    /// Check the values the spec's schema constrains, for the server to call
+    /// at startup: a descriptor that fails the schema is worse than none.
+    /// Like [`Config::check_upload_limits`], not part of [`Config::load`], so a
+    /// mistake here doesn't stop a command that doesn't publish it. Only values
+    /// that are given are checked; [`missing`](Self::missing) covers the rest.
+    pub fn check(&self, path: &Path) -> Result<()> {
+        let path = path.display();
+        if let Some(id) = given(&self.id) {
+            let ok = (2..=6).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+            if !ok {
+                anyhow::bail!(
+                    "{path}: web_archive.id must be 2 to 6 lowercase letters or digits, not {id:?}"
+                );
+            }
+        }
+        if let Some(year) = self.established() {
+            if !(year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())) {
+                anyhow::bail!(
+                    "{path}: web_archive.established must be a four-digit year, not {year:?}"
+                );
+            }
+        }
+        if let Some(email) = given(&self.email) {
+            // The schema's `email` format, as its validator reads it:
+            // `^[^\s@]+@[^\s@]+\.[^\s@]+$`, so the host needs a dot with
+            // something either side.
+            let ok = match email.split_once('@') {
+                Some((user, host)) => {
+                    !user.is_empty()
+                        && !host.contains('@')
+                        && !email.chars().any(char::is_whitespace)
+                        && host
+                            .char_indices()
+                            .any(|(i, c)| c == '.' && i > 0 && i + 1 < host.len())
+                }
+                None => false,
+            };
+            if !ok {
+                anyhow::bail!("{path}: web_archive.email must be an email address, not {email:?}");
+            }
+        }
+        if let Some(site) = given(&self.organisation.website) {
+            // The schema's `^https?://.+$`: a lowercase scheme, and something
+            // after it.
+            let rest = site
+                .strip_prefix("https://")
+                .or_else(|| site.strip_prefix("http://"));
+            if !rest.is_some_and(|r| !r.is_empty() && !r.contains('\n')) {
+                anyhow::bail!(
+                    "{path}: web_archive.organisation.website must be an http:// or https:// URL, \
+                     not {site:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A new archive id: 6 lowercase letters and digits. It names the archive
+/// rather than guarding anything, so it needs to be unlikely to repeat, not
+/// unguessable: `RandomState` is the standard library's randomly keyed hasher,
+/// as `server::util::RequestId` uses, which spares a dependency.
+pub fn generate_archive_id() -> String {
+    use std::hash::BuildHasher;
+    let mut n = std::hash::RandomState::new().hash_one(std::time::SystemTime::now());
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    (0..6)
+        .map(|_| {
+            let d = digits[(n % 36) as usize] as char;
+            n /= 36;
+            d
+        })
+        .collect()
+}
+
+/// The `web_archive:` section indice suggests, with `id` filled in: the one
+/// the starter config holds and the one the server's startup line offers to
+/// paste in. Its guesses are marked for the operator to check.
+pub fn web_archive_section(id: &str) -> String {
+    format!(
+        "web_archive:\n\
+         \x20 id: {id}            # generated for this archive; keep it once published\n\
+         \x20 organisation:\n\
+         \x20   type: community     # check: university, nonprofit, government, ...\n\
+         \x20   # name: ...         # defaults to site.name\n\
+         \x20   # location: [GB]    # ISO 3166 country or region codes\n\
+         \x20   # website: https://...\n\
+         \x20 crawl: [selective]    # how it collects: selective, thematic, event, ...\n\
+         \x20 authority: voluntary  # the basis it collects under: voluntary, research, ...\n\
+         \x20 # email: archive@...\n\
+         \x20 # established: \"2026\"\n"
+    )
+}
+
+/// The `config.yaml` indice writes into a home that has none: every setting,
+/// commented out at its default, and a live [`web_archive_section`] holding
+/// `id`. `the_starter_names_every_setting` keeps it in step with [`Config`].
+pub fn starter_config(id: &str) -> String {
+    include_str!("config_starter.yaml").replace("{web_archive}\n", &web_archive_section(id))
 }
 
 /// Index tuning — currently the stored-body cap (the "frugality" lever).
@@ -235,6 +458,29 @@ impl Config {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
         serde_saphyr::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Write [`starter_config`] to `<home>/config.yaml` with a new archive id,
+    /// if there is no file there. Returns the id when it wrote the file and
+    /// `None` when one was already there, which it never touches: the file is
+    /// the operator's once it exists. `create_new` makes the check and the
+    /// write one step, so a file appearing in between is not overwritten.
+    pub fn write_starter(home: &Path) -> Result<Option<String>> {
+        use std::io::Write;
+        let path = Self::path(home);
+        let id = generate_archive_id();
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        };
+        file.write_all(starter_config(&id).as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(Some(id))
     }
 
     /// Check the `uploads:` section strictly, for the server to call at startup.
@@ -770,5 +1016,205 @@ mod tests {
             let err = format!("{:#}", r.expect_err(yaml));
             assert!(err.contains(says), "{yaml} -> {err}");
         }
+    }
+
+    #[test]
+    fn web_archive_values_the_schema_constrains_are_refused() {
+        let complete = |extra: &str| {
+            format!(
+                "web_archive:\n  id: ab12\n  organisation:\n    type: community\n  \
+                 crawl: [selective]\n  authority: voluntary\n{extra}"
+            )
+        };
+        for (yaml, says) in [
+            ("web_archive:\n  id: ABC\n".to_string(), "web_archive.id"),
+            ("web_archive:\n  id: a\n".to_string(), "web_archive.id"),
+            (
+                "web_archive:\n  id: abcdefg\n".to_string(),
+                "web_archive.id",
+            ),
+            (complete("  established: 26\n"), "web_archive.established"),
+            (
+                complete("  established: twenty\n"),
+                "web_archive.established",
+            ),
+            (complete("  email: nobody\n"), "web_archive.email"),
+            (complete("  email: a b@x.org\n"), "web_archive.email"),
+            // The schema's email format wants a dot in the host.
+            (
+                complete("  email: archive@localhost\n"),
+                "web_archive.email",
+            ),
+            (complete("  email: archive@x.\n"), "web_archive.email"),
+            (
+                "web_archive:\n  organisation:\n    type: community\n    website: ftp://x.org\n"
+                    .to_string(),
+                "web_archive.organisation.website",
+            ),
+            // The schema's pattern is `^https?://.+$`: lowercase, and
+            // something after the scheme.
+            (
+                "web_archive:\n  organisation:\n    website: HTTPS://x.org\n".to_string(),
+                "web_archive.organisation.website",
+            ),
+            (
+                "web_archive:\n  organisation:\n    website: http://\n".to_string(),
+                "web_archive.organisation.website",
+            ),
+        ] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            std::fs::write(Config::path(tmp.path()), &yaml).unwrap();
+            // The forgiving load the command line uses is not affected.
+            let cfg = Config::load(tmp.path()).expect("load stays forgiving");
+            let err = format!(
+                "{:#}",
+                cfg.web_archive
+                    .unwrap()
+                    .check(&Config::path(tmp.path()))
+                    .unwrap_err()
+            );
+            assert!(err.contains(says), "{yaml} -> {err}");
+        }
+    }
+
+    #[test]
+    fn established_reads_as_a_number_or_a_string() {
+        for yaml in [
+            "web_archive:\n  established: 2026\n",
+            "web_archive:\n  established: '2026'\n",
+        ] {
+            let cfg: Config = serde_saphyr::from_str(yaml).unwrap();
+            assert_eq!(
+                cfg.web_archive.unwrap().established.unwrap().as_text(),
+                "2026"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_crawl_or_location_reads_as_a_list() {
+        let cfg: Config = serde_saphyr::from_str(
+            "web_archive:\n  crawl: selective\n  organisation:\n    location: GB\n",
+        )
+        .unwrap();
+        let wa = cfg.web_archive.unwrap();
+        assert_eq!(wa.crawl, ["selective"]);
+        assert_eq!(wa.organisation.location, ["GB"]);
+        // As a key with no value reads as unset.
+        let cfg: Config =
+            serde_saphyr::from_str("web_archive:\n  crawl:\n  organisation:\n    location:\n")
+                .unwrap();
+        let wa = cfg.web_archive.unwrap();
+        assert!(wa.crawl.is_empty() && wa.organisation.location.is_empty());
+    }
+
+    #[test]
+    fn blank_web_archive_values_count_as_missing() {
+        for yaml in [
+            "web_archive:\n",
+            "web_archive:\n  id:\n  authority: ''\n  crawl: []\n",
+            "web_archive:\n  id: '  '\n  organisation:\n    type: ''\n  established: ''\n",
+        ] {
+            let cfg: Config = serde_saphyr::from_str(yaml).unwrap();
+            let wa = cfg.web_archive.unwrap_or_default();
+            assert_eq!(
+                wa.missing(),
+                [
+                    "web_archive.id",
+                    "web_archive.organisation.type",
+                    "web_archive.crawl",
+                    "web_archive.authority"
+                ],
+                "{yaml}"
+            );
+            // And a blank value is not checked as if it were given.
+            wa.check(Path::new("config.yaml")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_generated_id_is_six_lowercase_letters_or_digits() {
+        let a = generate_archive_id();
+        assert_eq!(a.len(), 6);
+        assert!(
+            a.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "{a}"
+        );
+        assert_ne!(a, generate_archive_id());
+    }
+
+    #[test]
+    fn the_section_to_paste_in_is_complete() {
+        let cfg: Config = serde_saphyr::from_str(&web_archive_section("k3x9q2")).unwrap();
+        let wa = cfg.web_archive.unwrap();
+        assert!(wa.missing().is_empty(), "{:?}", wa.missing());
+        assert_eq!(wa.id.as_deref(), Some("k3x9q2"));
+        wa.check(Path::new("config.yaml")).unwrap();
+        // A generated id can be all digits, which YAML could read as a number.
+        let cfg: Config = serde_saphyr::from_str(&web_archive_section("123456")).unwrap();
+        assert_eq!(cfg.web_archive.unwrap().id.as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn write_starter_creates_a_config_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let id = Config::write_starter(tmp.path()).unwrap().expect("written");
+        let first = std::fs::read_to_string(Config::path(tmp.path())).unwrap();
+        let wa = Config::load(tmp.path()).unwrap().web_archive.unwrap();
+        assert_eq!(wa.id.as_deref(), Some(id.as_str()));
+        assert!(wa.missing().is_empty(), "{:?}", wa.missing());
+        wa.check(&Config::path(tmp.path())).unwrap();
+        assert_eq!(Config::write_starter(tmp.path()).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(Config::path(tmp.path())).unwrap(),
+            first
+        );
+    }
+
+    #[test]
+    fn write_starter_leaves_an_existing_config_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(Config::path(tmp.path()), "index: {}\n").unwrap();
+        assert_eq!(Config::write_starter(tmp.path()).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(Config::path(tmp.path())).unwrap(),
+            "index: {}\n"
+        );
+    }
+
+    #[test]
+    fn write_starter_reports_a_home_it_cannot_write() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert!(Config::write_starter(&tmp.path().join("no/such/dir")).is_err());
+    }
+
+    #[test]
+    fn the_starter_names_every_setting() {
+        // Every key Config has, nested ones included, appears in the starter,
+        // commented out or live, so the file documents the whole of config.yaml.
+        fn walk(v: &serde_json::Value, text: &str, missing: &mut Vec<String>) {
+            if let Some(map) = v.as_object() {
+                for (k, child) in map {
+                    if !text.contains(&format!("{k}:")) {
+                        missing.push(k.clone());
+                    }
+                    walk(child, text, missing);
+                }
+            }
+        }
+        let full = Config {
+            llm: Some(LlmConfig::default()),
+            describe: Some(DescribeConfig::default()),
+            web_archive: Some(WebArchiveConfig::default()),
+            ..Default::default()
+        };
+        let mut missing = Vec::new();
+        walk(
+            &serde_json::to_value(&full).unwrap(),
+            &starter_config("k3x9q2"),
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "not in the starter: {missing:?}");
     }
 }

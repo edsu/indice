@@ -10,7 +10,7 @@ indice keeps everything for an archive under a single **home directory** (defaul
 ├── archive/<slug>/       your WACZ files, organized by collection
 ├── collections/<slug>/   finding aids you author + commit (README.md, thumbnails, notes)
 ├── index/                search index + derived metadata (rebuildable; git-ignore it)
-└── config.yaml           optional operator settings
+└── config.yaml           operator settings (`serve` writes a starter)
 ```
 
 ## `archive/`: the captures
@@ -35,7 +35,7 @@ The embedded [Tantivy](https://github.com/quickwit-oss/tantivy) full-text index 
 
 ## `config.yaml`: optional settings
 
-Home-level operator settings (index footprint knobs). Everything has a default, so the file is optional. See [Operator configuration](/docs/reference/configuration/).
+Home-level operator settings: index footprint, upload limits, what the site calls itself, and what its [web-archive.txt](/docs/reference/configuration/#publishing-web-archivetxt) descriptor says. Everything but the descriptor has a default. `indice serve` writes a starter file into a home that has none, with every setting commented out and a `web_archive:` section holding a new archive id, and never changes one that is there. See [Operator configuration](/docs/reference/configuration/).
 
 ## `users.yaml`: who may do what
 

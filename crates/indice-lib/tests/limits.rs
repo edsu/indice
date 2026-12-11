@@ -222,6 +222,27 @@ async fn a_client_past_its_burst_is_told_to_wait_and_others_are_not() {
     server.abort();
 }
 
+/// The web-archive.txt descriptor reads the manifest and the finding aids on
+/// each request, so unlike `/robots.txt` it is limited like the other reads.
+#[tokio::test]
+async fn the_descriptor_is_limited_like_other_reads() {
+    let (tmp, _) = server_home();
+    std::fs::write(
+        tmp.path().join("config.yaml"),
+        "web_archive:\n  id: ab12\n  organisation:\n    type: community\n  \
+         crawl: [selective]\n  authority: voluntary\n",
+    )
+    .unwrap();
+    let (base, server) = serve(tmp.path(), proxy()).await;
+    let client = vec![("x-forwarded-for", "9.9.9.6".to_string())];
+    assert_eq!(
+        hammer(&base, "/.well-known/web-archive.txt", 1, client.clone()).await,
+        vec![200]
+    );
+    first_refusal(format!("{base}/.well-known/web-archive.txt"), client).await;
+    server.abort();
+}
+
 /// A curator vouched for by the proxy is not rate-limited, so an institution's
 /// own script needs a roster entry rather than a setting.
 ///

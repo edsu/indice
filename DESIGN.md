@@ -137,6 +137,7 @@ it still resolves.
 |---|---|
 | `GET /` | Homepage: search box, browse-by-facet entry points, and the collection overview |
 | `GET /health` | Liveness/readiness probe (200 + `ok`); un-gated, for a reverse proxy / orchestrator |
+| `GET /.well-known/web-archive.txt` | The web-archive.txt descriptor, when `config.yaml` has a complete `web_archive:` section (see *The read-only JSON API*) |
 | `GET /search?q=...&page=N` | Server-rendered results with a facet sidebar, month timeline, snippets, and pagination |
 | `GET /collection/{id}` | Collection detail: metadata, a scoped facet overview, and member crawls |
 | `GET /crawl/{id}` | Crawl detail: provenance, file metadata, a scoped facet overview, and seed pages (a crawl is one WACZ) |
@@ -147,7 +148,7 @@ it still resolves.
 | `GET /api/crawls/{id}` | One crawl as JSON, as its page shows it |
 | `GET /api/resolve?url=` | Every capture of one exact URL across the instance's crawls, oldest first or nearest `datetime=` (see *The read-only JSON API*) |
 | `GET /api/timemap/link/{url}` · `/api/timemap/json/{url}` | A URL's Memento TimeMap, in link format or JSON (see *The read-only JSON API*) |
-| `GET /api/timegate/{url}` | A URL's Memento TimeGate: `302` to the capture nearest `Accept-Datetime`, or the newest |
+| `GET /api/timegate/{url}`, `/api/timegate/{datetime}/{url}` | A URL's Memento TimeGate: `302` to the capture nearest the path's time, else `Accept-Datetime`'s, else the newest |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -246,7 +247,15 @@ links percent-encoded where a URI can't hold it, a `%` that starts no escape inc
 too, or a client would cut the link there and ask about a different URL
 (`a_fragment_stays_inside_the_url_a_route_link_names`). `Accept-Datetime` is read only as
 an IMF-fixdate
-(`accept_datetime_is_read_only_as_an_http_date`). A URI-M is the crawl replay page,
+(`accept_datetime_is_read_only_as_an_http_date`). The TimeGate also takes its time in the
+path, `/api/timegate/{datetime}/{url}`, which is what a URL template such as
+web-archive.txt's can express. The time comes first because a URL starts with its scheme,
+or at least a host with a dot, while it can end in digits or hold them anywhere, so
+reading a first segment of bare digits never takes a URL's own
+(`memento::timegate_target`, `a_path_time_leaves_a_url_ending_in_digits_alone`). It is
+read as `/api/resolve` reads `datetime=` digits, and one that is no date is a `400`. A path
+time wins over the header, which is then not read at all, and only the header form sends
+`Vary: accept-datetime` (`a_path_time_wins_over_accept_datetime`). A URI-M is the crawl replay page,
 `/crawl/{id}/{ts}/{url}`, whose body is the viewer: replay happens in the browser, so
 indice can mark the page as a memento but cannot serve the archived bytes under it. The
 page sends `Memento-Datetime` and `Link` only when `SearchIndex::page_urls_at` finds a page
@@ -261,6 +270,23 @@ capture stored with no time has no datetime and so is no memento either
 (`a_capture_with_no_time_is_not_a_memento`). The log cuts the three routes' paths to the
 route, and any other path under `/api/timemap/` or `/api/timegate/` to that prefix
 (`loggable_path`), since the rest is the URL someone looked up.
+
+`/.well-known/web-archive.txt` (`server::web_archive`) describes all of this for programs
+that discover web archives: a web-archive.txt v0.1 descriptor in TOML, built on each
+request from the checked `web_archive:` settings (see *Operator config*), the manifest and
+the origin, so it can't go stale (`a_configured_server_publishes_its_descriptor`). It
+publishes the Memento routes as templates, and its `[replay]` template is the TimeGate,
+which redirects to the nearest capture's replay page, since indice's replay addresses need
+a crawl id that a client holding only a URL and a time doesn't have. Coverage comes from
+the manifest's capture dates, so the index isn't read, and is left out when any crawl it
+spans lacks them, because a range over the dated ones alone could understate what is held
+(`coverage_is_left_out_when_a_crawl_has_no_dates`). The TOML is written by hand, every
+value through `toml_string`, so a name holding quotes or newlines stays valid
+(`toml_strings_escape_what_toml_requires`). The route is limited like the other reads, not
+left beside `/robots.txt`, since each request reads the manifest and the finding aids
+(`the_descriptor_is_limited_like_other_reads`), and the homepage and `GET /api/` point at it with
+`Link: rel="service-desc"` only when it is served
+(`without_a_web_archive_section_there_is_no_descriptor`).
 
 ---
 
@@ -796,6 +822,10 @@ Each accession is checked twice. A cheap check when the request arrives (`access
 An upload is bounded as it streams, too. The route's `DefaultBodyLimit` follows `max_mb` plus 64 KiB for framing; it counts frames, so it stops a chunked body, but it never reads `Content-Length`, which is why the request-time check does. `stream_field_to_file` counts the file exactly and enforces the archive's remaining room, which can be tighter than `max_mb` and which the body limit knows nothing about. The `collection` and `name` text fields are capped at 4 KiB each whatever the config says, since `Field::text` would otherwise buffer an arbitrarily large field in memory. A URL that cannot be streamed and falls back to a temp download is bounded by `max_mb` the same way (`Ingest::download_limit`), since the response is whatever its host chooses to send. Over `max_mb` answers `413`; past the archive's room answers `507`, because the request is not too large in itself and a smaller file may still fit. A server refusing a body the client is still sending closes the connection, and a client that only reads after it has finished writing sees a broken pipe rather than the refusal, so the accession desk carries both limits and refuses a file that will not fit before sending it.
 
 `Config::load` stays forgiving, because every ingest calls it and the command line must not stop over a setting it does not use. The server checks the `uploads:` section strictly at startup instead (`Config::check_upload_limits`), refusing anything that would quietly mean no limit: an unknown key, a key with no value, or `0`. It logs the limits in force beside `access:` and `roles:`.
+
+**`web_archive:`** holds what the web-archive.txt descriptor needs and indice can't derive (`config::WebArchiveConfig`): the archive's id, the organisation's type and details, how it crawls and on what authority. The descriptor is served only when `WebArchiveConfig::missing` is empty, and a blank value counts as missing (`blank_web_archive_values_count_as_missing`). The values the specification's schema constrains (the id's pattern, a four-digit `established`, the email, the organisation's website) are checked by `WebArchiveConfig::check` when the server starts, and a wrong one stops it (`web_archive_values_the_schema_constrains_are_refused`, `a_bad_archive_id_stops_the_server`): a descriptor that fails the schema is worse than none. As with the upload limits, the check is the server's, not `Config::load`'s.
+
+**The starter file.** `indice serve` writes `config::starter_config` to a home that has no `config.yaml` (`Config::write_starter`, called from `serve_on_listeners`): every setting commented out at its default, and a live `web_archive:` section with a generated id and guessed type, crawl and authority, so the descriptor is published from the first start and the log names the guesses to check (`serving_a_home_without_config_writes_the_starter`). It opens the file with `create_new`, so an existing file, the operator's or one indice wrote earlier, is never touched (`write_starter_leaves_an_existing_config_alone`). The id is stored because it must be stable: one generated on each start would make the archive a new one each time. `router()` doesn't write it, since tests and embedders build routers over homes that aren't theirs to change. A home it can't write to gets a warning and serves with the descriptor off. `the_starter_names_every_setting` fails when a `Config` field is added without a line in `config_starter.yaml`.
 
 ### Drafting descriptions with a language model
 

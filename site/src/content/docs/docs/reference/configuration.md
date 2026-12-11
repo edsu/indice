@@ -5,6 +5,8 @@ description: "The optional home-level config.yaml: index footprint, how much of 
 
 An optional `<home>/config.yaml` holds home-level settings. The file is optional and every field has a default, so you only write the knobs you want to change; unknown keys are ignored (the file can grow over time). Run `indice config` to print the resolved values (your file merged over the defaults).
 
+When `indice serve` starts in a home with no `config.yaml`, it writes one: every setting, commented out at its default with a line on what it does, and a live [`web_archive:` section](#publishing-web-archivetxt) with a new archive id. The startup log says so. indice never changes a `config.yaml` that is already there, including one it wrote.
+
 ```yaml
 index:
   # Bytes of page body text STORED per document for snippets, in KiB. The full
@@ -162,6 +164,34 @@ If the service needs an API key, put it in the `INDICE_LLM_API_KEY` environment 
 - **Provenance:** a finding aid records which fields hold a model's drafted text, which model and which service (the endpoint's host), in a `drafted:` entry in its front matter. A field leaves the entry when someone rewrites it.
 
 The `notice` uses the same safe Markdown as the site tagline. `indice config` shows the model and service in force, and whether a notice is set. A mistake in either section, such as `describe:` without `llm:`, a missing endpoint or model, or a `prompt_file` that can't be read, is reported when you use it.
+
+## Publishing web-archive.txt
+
+indice can publish a [web-archive.txt](https://github.com/overbrowsing/web-archive.txt) descriptor at `/.well-known/web-archive.txt`, a small file saying who runs the archive, what it holds and how to query it, for programs that look for one. Most of it comes from the instance itself: the site name, the address, the collections and their dates, and the API's addresses (see [the API reference](/docs/reference/api/)). The rest, which indice can't know, comes from a `web_archive:` section:
+
+```yaml
+web_archive:
+  # 2 to 6 lowercase letters or digits naming the archive. Keep it once
+  # published: a new id reads as a new archive.
+  id: k3x9q2
+  organisation:
+    # What kind of organisation runs it: university, nonprofit, government,
+    # community, ...
+    type: community
+    # Its name. Omit to use site.name.
+    name: Riverside Library
+    # ISO 3166 country or region codes.
+    location: [US, US-CA]
+    website: https://riverside.example.org
+  # How it collects: selective, thematic, event, bulk, ...
+  crawl: [selective]
+  # The basis it collects under: voluntary, research, legal_deposit, ...
+  authority: voluntary
+  email: archive@riverside.example.org
+  established: 2019
+```
+
+`id`, `organisation.type`, `crawl` and `authority` are required. Without all four the descriptor isn't served, and `indice serve` says at startup what is missing and prints a section to paste in, with a new id. The values the specification constrains are checked at startup, and a wrong one stops the server with the setting's name: `id` must be 2 to 6 lowercase letters or digits, `established` a four-digit year (`2019` or `"2019"`), `email` an address whose domain has a dot, and `organisation.website` a URL starting with a lowercase `http://` or `https://`. A setting left empty counts as unset, and `crawl` or `location` can be a single value without the brackets. The types, `crawl` and `authority` are published as you write them, since the specification's lists of values are examples rather than a closed set.
 
 ## `users.yaml`
 

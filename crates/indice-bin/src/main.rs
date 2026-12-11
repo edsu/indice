@@ -2145,6 +2145,20 @@ fn run_config(home: &std::path::Path) -> Result<()> {
         Ok(None) => println!("llm:                      unset  ->  no model; drafting is off"),
         Err(e) => println!("llm:                      invalid  ->  {e:#}"),
     }
+
+    let wa = cfg.web_archive.clone().unwrap_or_default();
+    let missing = wa.missing();
+    match wa.check(&path) {
+        Err(e) => println!("web_archive:              invalid  ->  {e:#}"),
+        Ok(()) if missing.is_empty() => println!(
+            "web_archive:              served  ->  /.well-known/web-archive.txt, id {}",
+            wa.id.as_deref().unwrap_or_default().trim()
+        ),
+        Ok(()) => println!(
+            "web_archive:              off  ->  missing {}",
+            missing.join(", ")
+        ),
+    }
     Ok(())
 }
 

@@ -53,6 +53,7 @@ mod memento;
 mod pages;
 mod presigned;
 mod util;
+mod web_archive;
 
 // Re-imported here so every submodule can reach its siblings' handlers and
 // helpers through a single `use super::*;`.
@@ -430,6 +431,10 @@ struct AppState {
     /// workstation, which is the address its browser opens. An annotation's id
     /// is a URL under it.
     origin: String,
+    /// `config.yaml`'s `web_archive:` section, checked at startup, when it is
+    /// complete enough to publish `/.well-known/web-archive.txt`; `None` turns
+    /// the descriptor and its `Link` header off.
+    web_archive: Option<crate::config::WebArchiveConfig>,
 }
 
 /// Import providers wired in by the binary (used only by the management UI).
@@ -685,6 +690,28 @@ fn build_routers(
     crate::config::Config::check_upload_limits(home)?;
     // An unsupported `site.language` stops startup too, listing what is shipped.
     home_config.site.language()?;
+    // A value the web-archive.txt schema would refuse stops startup too, since
+    // a descriptor that fails validation is worse than none. One that's
+    // incomplete leaves the descriptor off, saying what to add.
+    let config_path = crate::config::Config::path(home);
+    if let Some(wa) = &home_config.web_archive {
+        wa.check(&config_path)?;
+    }
+    let missing = home_config.web_archive.as_ref().map_or_else(
+        || crate::config::WebArchiveConfig::default().missing(),
+        |wa| wa.missing(),
+    );
+    let web_archive = if missing.is_empty() {
+        home_config.web_archive.clone()
+    } else {
+        tracing::info!(
+            "web-archive.txt: off (missing {}). To publish it, add to {}:\n{}",
+            missing.join(", "),
+            config_path.display(),
+            crate::config::web_archive_section(&crate::config::generate_archive_id())
+        );
+        None
+    };
     // Resolved strictly here, so a mistake in `llm:` or `describe:` stops the
     // server at startup rather than at a curator's first draft.
     let drafting = home_config.llm_settings(home)?.map(|(llm, settings)| {
@@ -801,6 +828,7 @@ fn build_routers(
             (false, _, Some(site)) => site.0.clone(),
             _ => "http://localhost".to_string(),
         },
+        web_archive,
     });
 
     // Everything here answers from memory, the index, or an embedded asset, so
@@ -828,6 +856,10 @@ fn build_routers(
         .route("/collection-thumb/{id}", get(collection_thumb_handler))
         .route("/api", get(instance_api))
         .route("/api/", get(instance_api))
+        // Not beside `/robots.txt`: it reads the manifest and every finding
+        // aid, so it costs what `/api/` does, and a 503 here costs a reader
+        // nothing like what a refused robots.txt does.
+        .route(web_archive::PATH, get(web_archive::web_archive_txt))
         .route("/api/search", get(search_api))
         // The guarded POST to the same path, which creates a collection, is
         // in the management block below, as for /api/annotations.
@@ -1231,6 +1263,20 @@ pub async fn serve_on_listeners(
              replay origin. Archived pages run their own JavaScript, and on indice's \
              own origin that script could act as whoever replays it."
         );
+    }
+    // Here rather than in `build_routers`: `router()` builds servers for tests
+    // and embedders, and must not write into the homes it is given. A home it
+    // can't write still serves, with the descriptor off.
+    let config_path = crate::config::Config::path(home);
+    match crate::config::Config::write_starter(home) {
+        Ok(Some(id)) => tracing::info!(
+            "wrote {} with a web_archive: section (id {id}), so \
+             /.well-known/web-archive.txt is published. Check web_archive.organisation.type, \
+             crawl and authority, which are guesses.",
+            config_path.display()
+        ),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("could not write a starter {}: {e:#}", config_path.display()),
     }
     let origin = config.replay_origin.clone();
     let Routers { app, replay } = build_routers(home, resolver, config, providers)?;

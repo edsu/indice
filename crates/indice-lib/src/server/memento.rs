@@ -1,6 +1,8 @@
 //! Memento (RFC 7089): a URL's TimeMaps under `/api/timemap/` and its
-//! TimeGate under `/api/timegate/`, built on the resolver `/api/resolve`
-//! uses, so the two can't disagree about what the instance holds.
+//! TimeGate under `/api/timegate/`, which takes its time from
+//! `Accept-Datetime` or from the path (`/api/timegate/{datetime}/{url}`),
+//! built on the resolver `/api/resolve` uses, so the two can't disagree
+//! about what the instance holds.
 //!
 //! The URL is the request path's tail, taken as sent, so it matches exactly
 //! as `/api/resolve?url=` does: Memento clients build these addresses by
@@ -42,7 +44,13 @@ pub(super) const PREFIXES: [&str; 2] = ["/api/timemap/", TIMEGATE];
 /// repair is the `//` after the scheme, which something on the way may fold
 /// to one slash (`repair_scheme_slash`, as replay paths are repaired).
 pub(super) fn memento_url(path: &str, query: Option<&str>, prefix: &str) -> Option<String> {
-    let mut url = path.strip_prefix(prefix)?.to_string();
+    url_with_query(path.strip_prefix(prefix)?, query)
+}
+
+/// `tail` and `query` as a Memento route's `{url}`, as [`memento_url`] reads
+/// it.
+fn url_with_query(tail: &str, query: Option<&str>) -> Option<String> {
+    let mut url = tail.to_string();
     if url.is_empty() {
         return None;
     }
@@ -277,8 +285,41 @@ pub(super) async fn timemap_json(State(state): State<Arc<AppState>>, uri: Uri) -
     with_public_cors(&state, resp)
 }
 
-/// `GET /api/timegate/{url}`: a `302` to the memento of `url` nearest
-/// `Accept-Datetime`, or to the newest when it's absent (RFC 7089 §4.1).
+/// What a TimeGate request asks for: a URL, and the time in its path, if
+/// there is one.
+#[derive(Debug, PartialEq)]
+pub(super) struct TimegateTarget {
+    /// Up to 14 leading digits, as sent; not yet checked as a date.
+    pub time: Option<String>,
+    pub url: String,
+}
+
+/// The TimeGate's `{url}`, and the `{datetime}` before it when the path has
+/// one; `None` when there's no URL.
+///
+/// A time is a first segment of 1 to 17 digits followed by a `/`. A URL
+/// can't start that way (it has a scheme, or at least a host with a dot),
+/// so digits inside or at the end of a URL stay its own. Past 14 digits is
+/// finer than a second, as Wayback addresses allow, and is dropped.
+pub(super) fn timegate_target(path: &str, query: Option<&str>) -> Option<TimegateTarget> {
+    let rest = path.strip_prefix(TIMEGATE)?;
+    let (time, tail) = match rest.split_once('/') {
+        Some((digits, tail))
+            if (1..=17).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            (Some(digits[..digits.len().min(14)].to_string()), tail)
+        }
+        _ => (None, rest),
+    };
+    Some(TimegateTarget {
+        time,
+        url: url_with_query(tail, query)?,
+    })
+}
+
+/// `GET /api/timegate/{url}` and `/api/timegate/{datetime}/{url}`: a `302`
+/// to the memento of `url` nearest the time in the path, else nearest
+/// `Accept-Datetime`, else the newest (RFC 7089 §4.1).
 pub(super) async fn timegate(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -288,13 +329,25 @@ pub(super) async fn timegate(
     with_public_cors(&state, resp)
 }
 
+/// A time in the path is the whole request, so `Accept-Datetime` isn't read
+/// then, and the answer doesn't vary with it.
 async fn timegate_answer(state: &AppState, headers: &HeaderMap, uri: &Uri) -> Response {
-    let Some(url) = memento_url(uri.path(), uri.query(), TIMEGATE) else {
+    let Some(TimegateTarget { time, url }) = timegate_target(uri.path(), uri.query()) else {
         return api_error(StatusCode::NOT_FOUND, "url is required");
     };
-    let near = match headers.get("accept-datetime") {
-        None => None,
-        Some(v) => match v.to_str().ok().and_then(|s| parse_http_date(s.trim())) {
+    let in_path = time.is_some();
+    let near = match (time, headers.get("accept-datetime")) {
+        (Some(time), _) => match catalog::parse_datetime(&time) {
+            Some(at) => Some(at),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "the datetime in the path is not a date",
+                )
+            }
+        },
+        (None, None) => None,
+        (None, Some(v)) => match v.to_str().ok().and_then(|s| parse_http_date(s.trim())) {
             Some(at) => Some(at),
             None => {
                 return api_error(
@@ -319,15 +372,18 @@ async fn timegate_answer(state: &AppState, headers: &HeaderMap, uri: &Uri) -> Re
         uri_escape(&m.original),
         route(state, TIMEMAP_LINK, &m.original),
     );
-    (
+    let mut resp = (
         StatusCode::FOUND,
-        [
-            (header::LOCATION, chosen.1.clone()),
-            (header::VARY, "accept-datetime".to_string()),
-            (header::LINK, link),
-        ],
+        [(header::LOCATION, chosen.1.clone()), (header::LINK, link)],
     )
-        .into_response()
+        .into_response();
+    if !in_path {
+        resp.headers_mut().insert(
+            header::VARY,
+            header::HeaderValue::from_static("accept-datetime"),
+        );
+    }
+    resp
 }
 
 /// The `Memento-Datetime` and `Link` headers for the replay page of `url` at
@@ -371,4 +427,39 @@ pub(super) async fn memento_headers(
         .into_iter()
         .filter_map(|(k, v)| Some((header::HeaderName::from_static(k), v.try_into().ok()?)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timegate_path_reads_a_leading_time() {
+        let t = |p| timegate_target(p, None).map(|t| (t.time, t.url));
+        let url = |u: &str| u.to_string();
+        assert_eq!(
+            t("/api/timegate/2020/https://ex.test/"),
+            Some((Some(url("2020")), url("https://ex.test/")))
+        );
+        // Past 14 digits is finer than a second, so it's dropped.
+        assert_eq!(
+            t("/api/timegate/20200101000000123/https://ex.test/"),
+            Some((Some(url("20200101000000")), url("https://ex.test/")))
+        );
+        // Digits later in the path, or not followed by a `/`, are the URL's.
+        assert_eq!(
+            t("/api/timegate/https://ex.test/2020/"),
+            Some((None, url("https://ex.test/2020/")))
+        );
+        assert_eq!(
+            t("/api/timegate/2020.example.org/"),
+            Some((None, url("2020.example.org/")))
+        );
+        assert_eq!(
+            t("/api/timegate/123456789012345678/x"),
+            Some((None, url("123456789012345678/x")))
+        );
+        assert_eq!(t("/api/timegate/2020/"), None);
+        assert_eq!(t("/api/timegate/2020"), Some((None, url("2020"))));
+    }
 }

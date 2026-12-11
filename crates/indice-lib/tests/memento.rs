@@ -443,6 +443,85 @@ async fn a_head_to_the_timegate_carries_its_headers() {
     }
 }
 
+#[tokio::test]
+async fn a_timegate_takes_its_time_in_the_path() {
+    let (tmp, id) = home_with_captures();
+    for (at, ts) in [
+        ("20190601", "20200101000000"),
+        ("20211001000000", "20220101000000"),
+        ("20211001000000123", "20220101000000"),
+    ] {
+        let (status, headers, _) = get(
+            public_router(tmp.path()),
+            &format!("/api/timegate/{at}/{M}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND, "{at}");
+        assert_eq!(headers["location"], memento(&id, ts, M).as_str(), "{at}");
+        assert_eq!(headers["link"], M_TIMEGATE_LINK);
+        assert_eq!(headers["access-control-allow-origin"], "*");
+        // The answer depends on the path alone, so nothing varies with the
+        // header.
+        assert!(
+            headers.get_all("vary").iter().all(|v| !v
+                .to_str()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("accept-datetime")),
+            "{at}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_path_time_wins_over_accept_datetime() {
+    let (tmp, id) = home_with_captures();
+    for header in ["Fri, 01 Oct 2021 00:00:00 GMT", "not a date"] {
+        let (status, headers, _) = send(
+            public_router(tmp.path()),
+            Method::GET,
+            &format!("/api/timegate/2019/{M}"),
+            &[("accept-datetime", header)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND, "{header}");
+        assert_eq!(
+            headers["location"],
+            memento(&id, "20200101000000", M).as_str()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_path_time_that_is_not_a_date_is_a_400() {
+    let (tmp, _) = home_with_captures();
+    for at in ["20201399", "20205", "1"] {
+        let (status, _, _) = get(
+            public_router(tmp.path()),
+            &format!("/api/timegate/{at}/{M}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{at}");
+    }
+}
+
+#[tokio::test]
+async fn a_path_time_leaves_a_url_ending_in_digits_alone() {
+    let (tmp, id) = home_with_captures();
+    let url = "https://ex.test/2021?y=2020";
+    index_page_at(tmp.path(), &id, url, "20200601000000");
+    let (status, headers, _) = get(
+        public_router(tmp.path()),
+        &format!("/api/timegate/2020/{url}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(
+        headers["location"],
+        memento(&id, "20200601000000", url).as_str()
+    );
+}
+
 /// The `Link` a memento of `M` sends.
 const M_MEMENTO_LINK: &str = "<https://ex.test/m>; rel=\"original\", \
      <http://indice.test/api/timegate/https://ex.test/m>; rel=\"timegate\", \

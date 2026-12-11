@@ -1,0 +1,60 @@
+# indice's settings for this home. indice wrote this file when it first ran
+# here, because there was none, and it never rewrites it: it is yours to edit.
+# A change takes effect when indice next starts.
+#
+# Every setting is listed below, commented out at its default. Remove the `#`
+# to change one. https://indice.page/docs/reference/configuration/
+
+# What the archive says about itself in /.well-known/web-archive.txt, a file
+# that tells programs who runs it and how to query it. This section is live:
+# the descriptor is published from the first start. The type, crawl and
+# authority below are guesses, so check them.
+{web_archive}
+# index:
+#   # Page text stored per page for search snippets, in KiB. 0 stores all of it.
+#   stored_body_cap_kb: 16
+#   # Memory for building the index, in MiB. Higher is faster, and uses more.
+#   writer_heap_mb: 50
+#   # The most indice unpacks of any one file in a WACZ, in MiB. 0 is no limit.
+#   max_member_mb: 1024
+#   # The most of one page read for its text, in MiB. 0 is no limit.
+#   max_extract_mb: 50
+#   # The most memory reading one PDF's text may use, in MiB (Linux only).
+#   pdf_memory_mb: 1024
+#   # How long reading one PDF's text may take, in seconds. 0 is no limit.
+#   pdf_timeout_secs: 60
+
+# uploads:
+#   # The largest single upload through the browser, in MiB. Unset is no limit.
+#   max_mb: 2048
+#   # The most the archive may hold, in GiB. Unset is no limit.
+#   max_total_gb: 200
+
+# site:
+#   # The archive's name, in the header and every page title.
+#   name: indice
+#   # What it holds, under the homepage heading, in Markdown.
+#   tagline: Local news sites since 2019. Email [us](mailto:archive@example.org) to curate.
+#   # The interface language for readers whose browser asks for none indice has.
+#   language: en
+
+# analytics:
+#   # A web analytics service's snippet, added to the head of every page.
+#   head: <script defer src="https://plausible.io/js/script.js"></script>
+#   # The origins the snippet loads script from and sends to.
+#   origins: [https://plausible.io]
+
+# llm:
+#   # A language model for drafting finding aids: any OpenAI-compatible API.
+#   endpoint: http://localhost:11434/v1
+#   model: llama3.1:8b
+#   # How long to wait for an answer, in seconds.
+#   timeout_secs: 120
+#   # What curators should know about the service, in Markdown.
+#   notice: Runs on our own server; nothing leaves the building.
+
+# describe:
+#   # The most archived text to send the model, in characters.
+#   max_input_chars: 24000
+#   # A prompt of your own, relative to this home.
+#   prompt_file: prompts/describe.md

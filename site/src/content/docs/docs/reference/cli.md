@@ -269,6 +269,11 @@ Shows `<home>/config.yaml` merged over the built-in defaults: the stored-body ca
 Edit that file to change settings; changes apply on the next `index` or `reindex`. See
 [Operator configuration](/docs/reference/configuration/).
 
+Its `web_archive:` line says whether `serve` would publish
+[web-archive.txt](/docs/reference/configuration/#publishing-web-archivetxt): `served` with the
+archive id, `off` with the settings still missing, or `invalid` with what the server would
+refuse to start over.
+
 ## `indice health`
 
 Probe a running server's `/health` endpoint and exit 0 if healthy, non-zero otherwise.

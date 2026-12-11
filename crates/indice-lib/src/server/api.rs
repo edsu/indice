@@ -92,7 +92,13 @@ pub(super) async fn crawl_api(
 pub(super) async fn instance_api(State(state): State<Arc<AppState>>) -> Response {
     let resp = match Manifest::open(&state.index_dir) {
         Err(e) => api_failure(e),
-        Ok(manifest) => Json(super::catalog::instance(&state, &manifest)).into_response(),
+        Ok(manifest) => {
+            let mut resp = Json(super::catalog::instance(&state, &manifest)).into_response();
+            if let Some((k, v)) = super::web_archive::service_desc(&state) {
+                resp.headers_mut().insert(k, v);
+            }
+            resp
+        }
     };
     with_public_cors(&state, resp)
 }
