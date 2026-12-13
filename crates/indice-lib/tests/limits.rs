@@ -243,6 +243,37 @@ async fn the_descriptor_is_limited_like_other_reads() {
     server.abort();
 }
 
+/// `/api/mcp` is one of the reads, so a client that POSTs tool calls fast is
+/// refused like one that GETs `/api/search` fast.
+#[tokio::test]
+async fn mcp_is_limited_like_other_reads() {
+    let (tmp, _) = server_home();
+    let (base, server) = serve(tmp.path(), proxy()).await;
+    let url = format!("{base}/api/mcp");
+    let statuses = tokio::task::spawn_blocking(move || {
+        let agent = agent();
+        (0..3 * BURST)
+            .map(|_| {
+                let mut res = agent
+                    .post(&url)
+                    .header("x-forwarded-for", "9.9.9.7")
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json, text/event-stream")
+                    .header("mcp-protocol-version", "2025-06-18")
+                    .send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
+                    .unwrap();
+                let _ = res.body_mut().read_to_vec();
+                res.status().as_u16()
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap();
+    assert_eq!(statuses[0], 200, "{statuses:?}");
+    assert!(statuses.contains(&429), "{statuses:?}");
+    server.abort();
+}
+
 /// A curator vouched for by the proxy is not rate-limited, so an institution's
 /// own script needs a roster entry rather than a setting.
 ///

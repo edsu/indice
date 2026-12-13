@@ -39,3 +39,8 @@ done <<'EOF'
 /api/timegate/20201399/http:/ex.test/||
 /api/timegate/20200101000000123/https://ex.test/2021|y=2020|
 EOF
+mkdir -p corpus/mcp
+printf '%s' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' > corpus/mcp/1
+printf '%s' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"\"sea level\" -climate site:example.com","limit":5}}}' > corpus/mcp/2
+printf '%s' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"resolve_url","arguments":{"url":"https://例え.jp/ü?q=%E2%9C%93#frag","datetime":"20200101","limit":1000000}}}' > corpus/mcp/3
+printf '%s' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"title:*"}}}' > corpus/mcp/4

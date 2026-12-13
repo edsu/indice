@@ -19,6 +19,13 @@ license = "AGPL-3.0-or-later"
 axum = { version = "0.8", features = ["macros", "multipart"] }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["compression-full", "fs", "timeout", "trace"] }
+# The Model Context Protocol's Rust SDK, for `/api/mcp`. Only the server side
+# and its streamable HTTP transport; the tool schemas come from `schemars`,
+# which it brings.
+rmcp = { version = "3.13", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+# The derive behind the MCP tools' input and output schemas. The version rmcp
+# uses, so it compiles nothing new.
+schemars = "1"
 
 # HTML templating (compile-time, type-checked)
 maud = { version = "0.27", features = ["axum"] }

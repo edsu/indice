@@ -15,6 +15,10 @@ arbitrary = { version = "1", features = ["derive"] }
 flate2 = "1"
 indice-lib = { path = "../crates/indice-lib" }
 libfuzzer-sys = "0.4"
+# The `mcp` target reads back the log a request writes, under the filter the
+# binary ships with.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Without the default methods, as in the workspace: Cargo merges features
 # across the build, so the defaults here would turn them back on for
 # indice-lib too.
@@ -89,6 +93,13 @@ bench = false
 [[bin]]
 name = "request"
 path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
 test = false
 doc = false
 bench = false

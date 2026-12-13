@@ -173,6 +173,12 @@ pub fn request(data: &[u8]) {
     crate::server::fuzz_request(path, query, value);
 }
 
+/// A body anyone can POST to the MCP endpoint, `/api/mcp`, as an agent's
+/// JSON-RPC request.
+pub fn mcp(data: &[u8]) {
+    crate::server::fuzz_mcp(data);
+}
+
 /// Curator Markdown rendered for every visitor, which must not be able to
 /// run script in their browser: see [`unsafe_html`].
 pub fn markdown(data: &[u8]) {

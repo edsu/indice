@@ -76,3 +76,43 @@ fn health_fails_on_unreachable_server() {
         "health should fail when nothing is listening"
     );
 }
+
+/// With web-archive.txt off, `indice config` prints the section to paste in,
+/// with a new id: the server's startup log names what is missing in one line
+/// and points here, since a log line can't span lines.
+#[test]
+fn config_offers_the_web_archive_section() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("config.yaml"), "site:\n  name: Test\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_indice"))
+        .arg("config")
+        .arg("--home")
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("off  ->  missing"), "{stdout}");
+    let section = stdout
+        .split_once("\nweb_archive:\n")
+        .map(|(_, s)| format!("web_archive:\n{s}"))
+        .unwrap_or_else(|| panic!("no section: {stdout}"));
+    assert!(section.contains("  id: "), "{section}");
+    // Pasted in as printed, it publishes.
+    std::fs::write(
+        tmp.path().join("config.yaml"),
+        format!("site:\n  name: Test\n{section}"),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_indice"))
+        .arg("config")
+        .arg("--home")
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("web_archive:              served"),
+        "{stdout}"
+    );
+}

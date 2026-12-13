@@ -23,7 +23,7 @@ use crate::search::CaptureHit;
 use super::*;
 
 /// One crawl, as its page shows it.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CrawlRecord {
     pub id: String,
     pub name: String,
@@ -67,7 +67,7 @@ pub(super) struct CrawlRecord {
 }
 
 /// The collection a record belongs to.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CollectionRef {
     pub id: String,
     pub name: String,
@@ -75,7 +75,7 @@ pub(super) struct CollectionRef {
     pub api_url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct SeedPageRecord {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,7 +88,7 @@ pub(super) struct SeedPageRecord {
 }
 
 /// How the crawl was produced, as the page's provenance panel lists it.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct Provenance {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub software: Vec<String>,
@@ -123,7 +123,7 @@ pub(super) struct Provenance {
 /// A crawl imported from Browsertrix: the host without its scheme, and the
 /// archived item, as the page shows them. The org and the resource hash stay
 /// out.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct BrowsertrixProvenance {
     pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,7 +134,7 @@ pub(super) struct BrowsertrixProvenance {
 
 /// A crawl built from an Archive-It crawl. The page hides a zero or empty
 /// value, so the record leaves it out.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct ArchiveItProvenance {
     pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,7 +146,7 @@ pub(super) struct ArchiveItProvenance {
 }
 
 /// Where the WACZ lives, reduced to what a visitor may see.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct SourceRecord {
     pub kind: SourceKind,
     /// A local file's name, or a Browsertrix resource's: never a path.
@@ -161,7 +161,7 @@ pub(super) struct SourceRecord {
 
 /// Which kind of [`Source`] a record describes, sent as `file`, `url`,
 /// `browsertrix` or `browsertrix-public`.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum SourceKind {
     File,
@@ -171,7 +171,7 @@ pub(super) enum SourceKind {
 }
 
 /// One collection, as its page shows it.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CollectionRecord {
     pub id: String,
     pub name: String,
@@ -208,7 +208,7 @@ pub(super) struct CollectionRecord {
 }
 
 /// The curator's description of a collection.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct FindingAid {
     /// As Markdown.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -227,7 +227,7 @@ pub(super) struct FindingAid {
 
 /// Which parts of the finding aid a language model drafted, as the page's
 /// note says. When it drafted them is not shown, so it stays out.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct DraftedRecord {
     pub model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -240,7 +240,7 @@ pub(super) struct DraftedRecord {
 }
 
 /// A crawl in a collection's list.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CrawlSummary {
     pub id: String,
     pub name: String,
@@ -260,7 +260,7 @@ pub(super) struct CrawlSummary {
 }
 
 /// The instance: what it is and where its other routes are.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct InstanceRecord {
     /// The configured `site.name`, else indice's own.
     pub name: String,
@@ -275,11 +275,12 @@ pub(super) struct InstanceRecord {
     pub endpoints: Endpoints,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct Endpoints {
     pub collections: String,
     pub search: String,
     pub resolve: String,
+    pub mcp: String,
 }
 
 pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord {
@@ -290,18 +291,19 @@ pub(super) fn instance(state: &AppState, manifest: &Manifest) -> InstanceRecord 
         api_version: 1,
         collection_count: manifest.collections.len(),
         crawl_count: manifest.waczs.len(),
-        capabilities: vec!["search", "resolve", "memento"],
+        capabilities: vec!["search", "resolve", "memento", "mcp"],
         base_url: origin.clone(),
         endpoints: Endpoints {
             collections: format!("{origin}/api/collections"),
             search: format!("{origin}/api/search"),
             resolve: format!("{origin}/api/resolve"),
+            mcp: format!("{origin}{}", super::mcp::PATH),
         },
     }
 }
 
 /// A collection in the list, as its homepage card shows it.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CollectionSummary {
     pub id: String,
     pub name: String,
@@ -322,6 +324,21 @@ pub(super) struct CollectionSummary {
     pub replay_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_url: Option<String>,
+}
+
+/// Every collection, as `GET /api/collections` sends them.
+// A struct rather than `json!`, which would sort each summary's fields
+// alphabetically on its way through a `Value`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct CollectionList {
+    pub collections: Vec<CollectionSummary>,
+}
+
+/// What `GET /api/collections` and MCP's `list_collections` answer.
+pub(super) fn collection_list(state: &AppState, manifest: &Manifest) -> CollectionList {
+    CollectionList {
+        collections: collections(state, manifest),
+    }
 }
 
 /// Every collection, in the homepage's order.
@@ -599,7 +616,7 @@ fn non_empty(s: &str) -> Option<String> {
 }
 
 /// The captures of one URL, as `GET /api/resolve` sends them.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CaptureList {
     pub url: String,
     /// Every capture the instance holds, however many `captures` lists.
@@ -608,7 +625,7 @@ pub(super) struct CaptureList {
 }
 
 /// One capture of a URL: when, in which crawl, and where it replays.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CaptureRecord {
     pub url: String,
     pub timestamp: String,
@@ -623,12 +640,138 @@ pub(super) struct CaptureRecord {
 }
 
 /// The crawl a capture belongs to.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct CrawlRef {
     pub id: String,
     pub name: String,
     pub url: String,
     pub api_url: String,
+}
+
+/// What the `/api/` routes and the MCP tools say for a crawl or collection
+/// that isn't there.
+pub(super) const CRAWL_NOT_FOUND: &str = "crawl not found";
+pub(super) const COLLECTION_NOT_FOUND: &str = "collection not found";
+
+/// Why a search or a resolve gave no record. Each surface that asks (the
+/// `/api/` routes, the MCP tools) answers it in its own shape, from the same
+/// message. A crawl or collection that isn't there is `None` from [`crawl`] or
+/// [`collection`], answered with [`CRAWL_NOT_FOUND`] or
+/// [`COLLECTION_NOT_FOUND`].
+pub(super) enum Refusal {
+    /// The request itself is wrong, in words a client can act on.
+    Bad(String),
+    /// Something broke on the server. The cause can name its directories, so
+    /// it goes to the log, never to the client.
+    Failed(anyhow::Error),
+}
+
+/// One page of search results, as `GET /api/search` sends them.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct SearchResults {
+    /// Every distinct result, however many `results` lists.
+    pub total: usize,
+    /// Whether more captures matched than were scanned, so `total` is a floor.
+    pub capped: bool,
+    pub results: Vec<SearchHit>,
+    pub facets: Vec<crate::search::FacetGroup>,
+}
+
+/// One search result.
+// A copy of `search::SearchResult`'s public fields rather than that struct
+// itself: a field the search module adds for the HTML page (as
+// `annotation_id`, `description` and `body_excerpt` are) stays out of the API
+// until it is added here.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct SearchHit {
+    pub doc_type: String,
+    pub url: String,
+    pub domain: String,
+    pub timestamp: String,
+    pub title: String,
+    pub author: String,
+    pub crawl_id: String,
+    pub crawl_name: String,
+    pub collection: String,
+    pub snippet: String,
+    pub capture_count: usize,
+    pub status: Option<u16>,
+}
+
+/// The first `limit` results for `query` (20 when unset, at most 200), for
+/// `GET /api/search` and MCP's `search`. A query over the length limit is
+/// refused before it reaches the index.
+pub(super) async fn search(
+    state: &AppState,
+    query: String,
+    limit: Option<usize>,
+) -> Result<SearchResults, Refusal> {
+    if let Some(message) = query_too_long_message(&L10n::default(), &query) {
+        return Err(Refusal::Bad(message));
+    }
+    let limit = limit.unwrap_or(20).min(200);
+    let response = state
+        .read_index(move |s| s.search_faceted(&query, limit, 0))
+        .await
+        .map_err(|e| {
+            // As `error_response` decides for the HTML search: a query the
+            // index cannot run is the reader's to change.
+            if e.is::<crate::search::UnsearchableQuery>() {
+                Refusal::Bad(L10n::default().tr("error-query-unsearchable"))
+            } else {
+                Refusal::Failed(e)
+            }
+        })?;
+    Ok(SearchResults {
+        total: response.total_hits,
+        capped: response.capped,
+        results: response
+            .results
+            .into_iter()
+            .map(|r| SearchHit {
+                doc_type: r.doc_type,
+                url: r.url,
+                domain: r.domain,
+                timestamp: r.timestamp,
+                title: r.title,
+                author: r.author,
+                crawl_id: r.crawl_id,
+                crawl_name: r.crawl_name,
+                collection: r.collection,
+                snippet: r.snippet,
+                capture_count: r.capture_count,
+                status: r.status,
+            })
+            .collect(),
+        facets: response.facets,
+    })
+}
+
+/// The captures of exactly `url`, nearest `datetime` when given, else oldest
+/// first, at most `limit` of them (100 when unset, at most 1000), for
+/// `GET /api/resolve` and MCP's `resolve_url`.
+pub(super) async fn resolve_captures(
+    state: &AppState,
+    url: String,
+    datetime: Option<&str>,
+    limit: Option<usize>,
+) -> Result<CaptureList, Refusal> {
+    if url.is_empty() {
+        return Err(Refusal::Bad("url is required".into()));
+    }
+    let near = match datetime.map(parse_datetime) {
+        None => None,
+        Some(Some(at)) => Some(at),
+        Some(None) => return Err(Refusal::Bad("datetime is not a date".into())),
+    };
+    let limit = limit.unwrap_or(100).min(1000);
+    let wanted = url.clone();
+    let hits = state
+        .read_index(move |s| s.captures(&wanted))
+        .await
+        .map_err(Refusal::Failed)?;
+    let manifest = Manifest::open(&state.index_dir).map_err(Refusal::Failed)?;
+    Ok(resolve(state, &manifest, &url, hits, near, limit))
 }
 
 /// The captures of `url` among `hits` (from `SearchIndex::captures`): oldest

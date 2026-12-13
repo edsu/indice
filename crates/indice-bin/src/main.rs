@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use tracing_subscriber::field::RecordFields;
 use tracing_subscriber::fmt::{
-    format::{Format, FormatEvent, Writer},
-    FmtContext,
+    format::{DefaultFields, Format, FormatEvent, Writer},
+    FmtContext, FormatFields,
 };
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::EnvFilter;
@@ -47,6 +48,34 @@ where
         self.0.format_event(ctx, Writer::new(&mut buf), event)?;
         let line = buf.trim_end_matches('\n');
         writeln!(writer, "{start}{line}\x1b[0m")
+    }
+}
+
+// Formats a span's or an event's fields as the default does, then escapes
+// every control character in them, so no field can split a log line (forging
+// the next one) or reach the operator's terminal as an escape. Client text
+// can reach a field: rmcp writes a JSON-RPC id into its events, and
+// `RUST_LOG` can let them through (`log_fields_hold_no_control_characters`).
+// The fields are formatted without color, since its escapes would be escaped.
+#[derive(Default)]
+struct EscapedFields(DefaultFields);
+
+impl<'writer> FormatFields<'writer> for EscapedFields {
+    fn format_fields<R: RecordFields>(
+        &self,
+        mut writer: Writer<'writer>,
+        fields: R,
+    ) -> std::fmt::Result {
+        let mut buf = String::new();
+        self.0.format_fields(Writer::new(&mut buf), fields)?;
+        for c in buf.chars() {
+            if c.is_control() {
+                write!(writer, "{}", c.escape_default())?;
+            } else {
+                write!(writer, "{c}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -977,28 +1006,21 @@ async fn run(cli: Cli) -> Result<()> {
     } else {
         "info"
     };
-    // Default filter: our level, but silence html5ever, which logs HTML quirks
-    // like "foster parenting not implemented" through the tracing-log bridge
-    // while parsing archived pages for text/images. It recovers, so the log
-    // lines are pure noise (and stomp the progress bar). RUST_LOG overrides
-    // the whole thing to see them.
+    // Default filter: our level, with the noisy and the client-fed targets
+    // quieted (see `LOG_DIRECTIVES`). RUST_LOG overrides the whole thing.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        EnvFilter::new(default_level)
-            .add_directive("html5ever=off".parse().unwrap())
-            // ureq's own debug chatter (TCP/resolver/proto, with redacted paths)
-            // buries our clean per-request logs under `-v`; keep only its warnings.
-            .add_directive("ureq=info".parse().unwrap())
-            .add_directive("ureq_proto=info".parse().unwrap())
-            // Tantivy logs internal bookkeeping at INFO ("Meta file … was
-            // modified", "committing", "garbage collect"); it surfaces on any
-            // command that opens the index (e.g. `stats`). Keep only warnings.
-            .add_directive("tantivy=warn".parse().unwrap())
+        indice_lib::LOG_DIRECTIVES
+            .iter()
+            .fold(EnvFilter::new(default_level), |f, d| {
+                f.add_directive(d.parse().expect("a valid log directive"))
+            })
     });
     tracing_subscriber::fmt()
         .with_env_filter(env_filter)
         .with_ansi(true)
         // Logs go to stderr so stdout can carry data.
         .with_writer(std::io::stderr)
+        .fmt_fields(EscapedFields::default())
         .event_format(ColorLineFormat::default())
         .init();
 
@@ -2154,10 +2176,18 @@ fn run_config(home: &std::path::Path) -> Result<()> {
             "web_archive:              served  ->  /.well-known/web-archive.txt, id {}",
             wa.id.as_deref().unwrap_or_default().trim()
         ),
-        Ok(()) => println!(
-            "web_archive:              off  ->  missing {}",
-            missing.join(", ")
-        ),
+        Ok(()) => {
+            println!(
+                "web_archive:              off  ->  missing {}",
+                missing.join(", ")
+            );
+            // The section the server's startup log points here for.
+            println!(
+                "\nTo publish web-archive.txt, add to {}:\n{}",
+                path.display(),
+                indice_lib::config::web_archive_section(&indice_lib::config::generate_archive_id())
+            );
+        }
     }
     Ok(())
 }
@@ -3652,6 +3682,48 @@ fn resolve_org(
 
 #[cfg(test)]
 mod tests {
+    /// No log field can split a line or carry an escape to the terminal,
+    /// whatever `RUST_LOG` lets through: rmcp puts what a client sent (a
+    /// JSON-RPC id, say) into fields, as a span's or an event's.
+    #[test]
+    fn log_fields_hold_no_control_characters() {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone)]
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let sink = Sink(Arc::default());
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .fmt_fields(super::EscapedFields::default())
+            .event_format(super::ColorLineFormat::default())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let span = tracing::info_span!("request", path = %"/a\nb");
+            let _in = span.enter();
+            tracing::warn!(id = %"1\nFORGED \x1b[2J", "rejected {}", "c\rd");
+        });
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(text.matches('\n').count(), 1, "{text:?}");
+        let line = text.strip_suffix('\n').unwrap();
+        assert!(!line.chars().any(char::is_control), "{text:?}");
+        // Escaped, not dropped: the operator still sees what was sent.
+        assert!(line.contains(r"id=1\nFORGED \u{1b}[2J"), "{text:?}");
+        assert!(line.contains(r"rejected c\rd"), "{text:?}");
+        assert!(line.contains(r"path=/a\nb"), "{text:?}");
+    }
+
     use super::parse_source_lines;
     use super::{passes_review, resolve_collection, resolve_org};
     use indice_lib::browsertrix::{Collection, Item, Org};

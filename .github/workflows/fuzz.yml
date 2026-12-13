@@ -18,10 +18,13 @@ on:
       - "crates/indice-lib/src/markdown.rs"
       - "crates/indice-lib/src/thumbnail.rs"
       - "crates/indice-lib/src/fuzz.rs"
+      - "crates/indice-lib/src/lib.rs"
       - "crates/indice-lib/src/server/assets.rs"
       - "crates/indice-lib/src/server/util.rs"
       - "crates/indice-lib/src/server/memento.rs"
       - "crates/indice-lib/src/server/catalog.rs"
+      - "crates/indice-lib/src/server/mcp.rs"
+      - "crates/indice-lib/src/server/api.rs"
       - "Cargo.lock"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
@@ -56,6 +59,9 @@ jobs:
           - target: markdown
           - target: byte_range
           - target: request
+          # As `search`, and for the same reason: see fuzz/README.md.
+          - target: mcp
+            build: -O --sanitizer none
           # Without debug assertions or AddressSanitizer: see fuzz/README.md.
           - target: search
             build: -O --sanitizer none
