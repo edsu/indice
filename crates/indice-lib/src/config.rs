@@ -170,6 +170,7 @@ pub struct WebArchiveConfig {
     /// Keep it once published; a new id is a new archive.
     pub id: Option<String>,
     /// `[archive.organisation]`: who runs the archive.
+    #[serde(deserialize_with = "null_as_default")]
     pub organisation: OrganisationConfig,
     /// `[archive.scope] crawl`: how it collects, e.g. `selective`, `thematic`.
     #[serde(deserialize_with = "one_or_many")]
@@ -238,6 +239,17 @@ fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
         Some(OneOrMany::One(v)) => vec![v],
         Some(OneOrMany::Many(v)) => v,
     })
+}
+
+/// A key with no value as the type's default. `#[serde(default)]` covers a
+/// missing key, not one that is present and null, which is what YAML makes
+/// of `organisation:` with every line under it commented out.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 impl WebArchiveConfig {
@@ -1113,6 +1125,8 @@ mod tests {
             "web_archive:\n",
             "web_archive:\n  id:\n  authority: ''\n  crawl: []\n",
             "web_archive:\n  id: '  '\n  organisation:\n    type: ''\n  established: ''\n",
+            // Every line under `organisation:` commented out leaves it null.
+            "web_archive:\n  organisation:\n  #  type: community\n",
         ] {
             let cfg: Config = serde_saphyr::from_str(yaml).unwrap();
             let wa = cfg.web_archive.unwrap_or_default();
