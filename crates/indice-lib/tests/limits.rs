@@ -245,6 +245,11 @@ async fn the_descriptor_is_limited_like_other_reads() {
 
 /// `/api/mcp` is one of the reads, so a client that POSTs tool calls fast is
 /// refused like one that GETs `/api/search` fast.
+///
+/// It stops at the first refusal, as `first_refusal` does: the limiter answers
+/// a POST without reading its body, so hyper may close the connection rather
+/// than wait for the body, and a request sent after it on the same connection
+/// can find it gone ("Peer disconnected"), depending on timing.
 #[tokio::test]
 async fn mcp_is_limited_like_other_reads() {
     let (tmp, _) = server_home();
@@ -252,25 +257,28 @@ async fn mcp_is_limited_like_other_reads() {
     let url = format!("{base}/api/mcp");
     let statuses = tokio::task::spawn_blocking(move || {
         let agent = agent();
-        (0..3 * BURST)
-            .map(|_| {
-                let mut res = agent
-                    .post(&url)
-                    .header("x-forwarded-for", "9.9.9.7")
-                    .header("content-type", "application/json")
-                    .header("accept", "application/json, text/event-stream")
-                    .header("mcp-protocol-version", "2025-06-18")
-                    .send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
-                    .unwrap();
-                let _ = res.body_mut().read_to_vec();
-                res.status().as_u16()
-            })
-            .collect::<Vec<_>>()
+        let mut statuses = Vec::new();
+        for _ in 0..3 * BURST {
+            let mut res = agent
+                .post(&url)
+                .header("x-forwarded-for", "9.9.9.7")
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-06-18")
+                .send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
+                .unwrap();
+            let _ = res.body_mut().read_to_vec();
+            statuses.push(res.status().as_u16());
+            if res.status() == 429 {
+                break;
+            }
+        }
+        statuses
     })
     .await
     .unwrap();
     assert_eq!(statuses[0], 200, "{statuses:?}");
-    assert!(statuses.contains(&429), "{statuses:?}");
+    assert_eq!(statuses.last(), Some(&429), "{statuses:?}");
     server.abort();
 }
 
