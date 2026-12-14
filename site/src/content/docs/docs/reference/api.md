@@ -408,7 +408,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) endpoint, so an AI a
 | `get_crawl` | `id` | [`GET /api/crawls/{id}`](#get-apicrawlsid) |
 | `resolve_url` | `url`, `datetime`, `limit` (100 by default, at most 1000) | [`GET /api/resolve`](#get-apiresolve) |
 
-It speaks MCP's streamable HTTP transport, statelessly: every request stands alone, so a client needs no session and can call a tool without an `initialize` first. To use it, give an MCP client the URL, `https://archive.example.org/api/mcp`, as an HTTP server. The tools only read, and what they return is what the public pages show.
+It speaks MCP's streamable HTTP transport, statelessly: every request stands alone, so a client needs no session and can call a tool without an `initialize` first. To use it, give an MCP client the URL, `https://archive.example.org/api/mcp`, as an HTTP server; [Connecting an AI agent](/docs/guides/agents/) shows how for Claude Code and Codex. The tools only read, and what they return is what the public pages show.
 
 A tool call is a JSON-RPC request:
 
