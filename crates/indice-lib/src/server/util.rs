@@ -297,16 +297,21 @@ pub(crate) const MAX_QUERY_LEN: usize = 2048;
 /// Takes the language of whoever asked: a search page says it to its reader,
 /// while the documented API passes `L10n::default()` to keep its English.
 pub(super) fn query_too_long(l10n: &L10n, q: &str) -> Option<Response> {
+    query_too_long_message(l10n, q).map(|text| (StatusCode::BAD_REQUEST, text).into_response())
+}
+
+/// What [`query_too_long`] says, for a surface that answers in its own shape
+/// (MCP's `search` tool).
+pub(super) fn query_too_long_message(l10n: &L10n, q: &str) -> Option<String> {
     (q.len() > MAX_QUERY_LEN).then(|| {
-        let text = l10n.tr_args(
+        l10n.tr_args(
             "error-query-too-long",
             &[
                 // Plain digits: a client matches the limit by its number.
                 ("bytes", FluentArg::Str(&q.len().to_string())),
                 ("limit", FluentArg::Str(&MAX_QUERY_LEN.to_string())),
             ],
-        );
-        (StatusCode::BAD_REQUEST, text).into_response()
+        )
     })
 }
 

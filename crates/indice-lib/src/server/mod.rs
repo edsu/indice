@@ -49,6 +49,7 @@ mod i18n;
 mod imports;
 mod limits;
 mod manage;
+mod mcp;
 mod memento;
 mod pages;
 mod presigned;
@@ -74,6 +75,7 @@ pub use util::human_size;
 
 // For the fuzz targets (`crate::fuzz`), which reach no further into `server`.
 pub(crate) use assets::parse_byte_range;
+pub(crate) use mcp::fuzz_mcp;
 pub(crate) use util::fuzz_request;
 pub(crate) use util::MAX_QUERY_LEN;
 
@@ -704,11 +706,12 @@ fn build_routers(
     let web_archive = if missing.is_empty() {
         home_config.web_archive.clone()
     } else {
+        // One line, as every log event is: `indice config` prints the
+        // section to paste in.
         tracing::info!(
-            "web-archive.txt: off (missing {}). To publish it, add to {}:\n{}",
+            "web-archive.txt: off (missing {}). `indice config` shows what to add to {}",
             missing.join(", "),
             config_path.display(),
-            crate::config::web_archive_section(&crate::config::generate_archive_id())
         );
         None
     };
@@ -861,6 +864,10 @@ fn build_routers(
         // nothing like what a refused robots.txt does.
         .route(web_archive::PATH, get(web_archive::web_archive_txt))
         .route("/api/search", get(search_api))
+        // MCP's tools return what the routes beside it do, so it is a read and
+        // limited like one, whatever its method. Not in the management block,
+        // whose POSTs are curators' writes.
+        .route_service(mcp::PATH, mcp::service(state.clone()))
         // The guarded POST to the same path, which creates a collection, is
         // in the management block below, as for /api/annotations.
         .route("/api/collections", get(collections_api))

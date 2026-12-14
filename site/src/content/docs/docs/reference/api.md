@@ -40,18 +40,19 @@ curl 'https://archive.example.org/api/'
   "api_version": 1,
   "collection_count": 1,
   "crawl_count": 2,
-  "capabilities": ["search", "resolve", "memento"],
+  "capabilities": ["search", "resolve", "memento", "mcp"],
   "base_url": "https://archive.example.org",
   "endpoints": {
     "collections": "https://archive.example.org/api/collections",
     "search": "https://archive.example.org/api/search",
-    "resolve": "https://archive.example.org/api/resolve"
+    "resolve": "https://archive.example.org/api/resolve",
+    "mcp": "https://archive.example.org/api/mcp"
   }
 }
 ```
 
 - `name`: the site's name (`site.name` in `config.yaml`), else `indice`.
-- `capabilities`: what the instance serves beyond these records. `memento` means the [Memento](#memento) routes below, which take a URL in their path and so are not listed in `endpoints`.
+- `capabilities`: what the instance serves beyond these records. `memento` means the [Memento](#memento) routes below, which take a URL in their path and so are not listed in `endpoints`. `mcp` means the [MCP endpoint](#post-apimcp).
 - `base_url`: the URL every other URL in the API starts with.
 
 ## `GET /.well-known/web-archive.txt`
@@ -393,6 +394,65 @@ link: <https://arcg.is/1zLCSC4>; rel="original", <https://archive.example.org/ap
 They are sent only when that crawl holds a capture of that URL at that exact second, since they claim one. A replay link with a shorter time (`/crawl/5b865f64/2026/…`) opens the capture nearest it and is not a memento, and neither is a collection's replay page.
 
 A stored URL holding characters a URI can't (a space, non-ASCII, `"`, `<`, `>`, a `%` that starts no escape) is written into these links percent-encoded, and so is a `#` in the TimeGate and TimeMap links, whose paths hold the URL. Because matching is exact, following such a link does not find the capture again. Crawlers record URLs already encoded, so this is rare.
+
+## `POST /api/mcp`
+
+A [Model Context Protocol](https://modelcontextprotocol.io) endpoint, so an AI agent can use the archive as a set of tools. Each tool returns the same record as one of the routes on this page:
+
+| Tool | Arguments | Same record as |
+|---|---|---|
+| `get_instance` | none | [`GET /api/`](#get-api) |
+| `search` | `query`, `limit` (20 by default, at most 200) | [`GET /api/search`](#get-apisearch) |
+| `list_collections` | none | [`GET /api/collections`](#get-apicollections) |
+| `get_collection` | `id` | [`GET /api/collections/{id}`](#get-apicollectionsid) |
+| `get_crawl` | `id` | [`GET /api/crawls/{id}`](#get-apicrawlsid) |
+| `resolve_url` | `url`, `datetime`, `limit` (100 by default, at most 1000) | [`GET /api/resolve`](#get-apiresolve) |
+
+It speaks MCP's streamable HTTP transport, statelessly: every request stands alone, so a client needs no session and can call a tool without an `initialize` first. To use it, give an MCP client the URL, `https://archive.example.org/api/mcp`, as an HTTP server. The tools only read, and what they return is what the public pages show.
+
+A tool call is a JSON-RPC request:
+
+```sh
+curl https://archive.example.org/api/mcp \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -H 'mcp-protocol-version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"resolve_url","arguments":{"url":"https://www.usaid.gov/climate/adaptation"}}}'
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "content": [{ "type": "text", "text": "{\"captures\":[…],\"total\":1,…}" }],
+    "structuredContent": {
+      "captures": [
+        {
+          "collection": { "api_url": "https://archive.example.org/api/collections/usaid", "id": "usaid", "name": "usaid", "url": "https://archive.example.org/collection/usaid" },
+          "crawl": { "api_url": "https://archive.example.org/api/crawls/d518387a", "id": "d518387a", "name": "20250116134331227-72f8f2ce-da7-0", "url": "https://archive.example.org/crawl/d518387a" },
+          "replay_url": "https://archive.example.org/crawl/d518387a/20250116123516/https://www.usaid.gov/climate/adaptation",
+          "status": 200,
+          "timestamp": "2025-01-16T12:35:16Z",
+          "title": "Climate Adaptation | Climate Change | U.S. Agency for International Development",
+          "url": "https://www.usaid.gov/climate/adaptation"
+        }
+      ],
+      "total": 1,
+      "url": "https://www.usaid.gov/climate/adaptation"
+    },
+    "isError": false
+  }
+}
+```
+
+`structuredContent` is the record, and `content` holds the same record as JSON text, for clients that read only text. `tools/list` gives each tool's description, its input schema and the schema of what it returns.
+
+- **A refusal is a tool error**, with `isError: true` and the route's own message as text: `crawl not found`, `collection not found`, `url is required`, `datetime is not a date`, or the over-long query message from `/api/search`. An internal failure says `internal error` and the reference the server logged the cause under.
+- **It answers like the other reads.** It has the same [rate limits](#rate-limits) and [timeout](#timeouts). A request body over 64 KiB is refused with `413`. A `GET` is refused with `405`, since a stateless server has no stream to open.
+- **It answers programs, not other sites' pages.** A `POST` carrying another site's `Origin`, which only a browser sends, is refused with `403`, as every `POST` to indice is, and no CORS headers are sent. An agent's HTTP client sends no `Origin`.
+- **The log keeps nothing of what was asked.** The request log records `POST /api/mcp` and its status. The tool's name and its arguments, such as the words searched or the URL looked up, are in the request body, which is not logged. Setting `RUST_LOG` replaces indice's default filter, and at `rmcp=warn` or lower the MCP library logs parts of the request itself, with any control characters escaped so each event stays one line.
+- **On a [private instance](/docs/guides/deploy/#keeping-an-instance-private)** the proxy asks for a login on every route, `/api/mcp` included, and an agent's HTTP client can't complete one, so agents can't reach it there.
 
 ## `GET /api/search`
 

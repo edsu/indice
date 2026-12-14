@@ -149,6 +149,7 @@ it still resolves.
 | `GET /api/resolve?url=` | Every capture of one exact URL across the instance's crawls, oldest first or nearest `datetime=` (see *The read-only JSON API*) |
 | `GET /api/timemap/link/{url}` · `/api/timemap/json/{url}` | A URL's Memento TimeMap, in link format or JSON (see *The read-only JSON API*) |
 | `GET /api/timegate/{url}`, `/api/timegate/{datetime}/{url}` | A URL's Memento TimeGate: `302` to the capture nearest the path's time, else `Accept-Datetime`'s, else the newest |
+| `POST /api/mcp` | A stateless Model Context Protocol endpoint whose tools return the records above (see *The read-only JSON API*) |
 | `GET /thumb/{id}` | A crawl's cached representative-image thumbnail (small JPEG); 404 when it has none |
 | `GET /files/{id}` | Stream a registered WACZ file with byte-range support |
 | `GET /collection/{id}/replay.json` | wabac multi-WACZ manifest for replaying a whole collection |
@@ -287,6 +288,55 @@ left beside `/robots.txt`, since each request reads the manifest and the finding
 (`the_descriptor_is_limited_like_other_reads`), and the homepage and `GET /api/` point at it with
 `Link: rel="service-desc"` only when it is served
 (`without_a_web_archive_section_there_is_no_descriptor`).
+
+`POST /api/mcp` (`server::mcp`) serves the same records as Model Context Protocol tools,
+so an AI agent can use an archive without scraping it: `get_instance`, `search`,
+`list_collections`, `get_collection`, `get_crawl` and `resolve_url`. Each tool calls the
+`catalog` function its route calls and returns that record, so a tool and its route cannot
+answer differently (`each_tool_matches_its_route`, `get_instance_is_the_instance_record`).
+Search's results are a `catalog::SearchResults` record for the same reason, and the checks
+a route makes before looking anything up (an empty `url`, a `datetime` that is no date, an
+over-long query), and the search the index cannot run (`search::UnsearchableQuery`), are
+judged in `catalog::search` and `catalog::resolve_captures`, returning a
+`catalog::Refusal` that each surface words in its own shape: JSON or plain text on the
+routes, a tool error with the same message for MCP (`refusals_are_tool_errors`). The
+records derive `schemars::JsonSchema`, so each tool publishes the schema of what it
+returns, and that schema is checked against what it does return
+(`every_tool_output_matches_its_schema`). rmcp, the protocol's own SDK, handles the
+JSON-RPC and the protocol versions, which have changed under clients more than once.
+
+It is stateless, so it keeps nothing per client: each POST stands alone and needs no
+`initialize` first (`a_tool_call_needs_no_handshake`), and the protocol's 2026-07-28
+version, which has no sessions, is answered alongside the older ones
+(`the_2026_protocol_is_answered_too`). It is mounted among the reads rather than in the
+management block, whose POSTs are curators' writes, so it has their rate limits and
+timeout (`mcp_is_limited_like_other_reads`), and its tools read nothing a proxy's identity
+headers change (`identity_headers_change_nothing`). rmcp's own check of `Host`, which by
+default accepts only loopback names against DNS rebinding, is turned off: a workstation's
+`loopback_only` already refuses a rebound `Host` on every route
+(`a_workstation_refuses_a_rebound_host`), and a server never trusts `Host`, since a proxy
+may rewrite it, so a second, narrower list would make this the one route that breaks behind
+such a proxy (`a_server_answers_whatever_the_host`). The server-wide same-origin guard stays
+in front of it, as of every POST: a browser page on another site is refused, while an
+agent's HTTP client, which sends no `Origin`, is answered (`a_cross_site_post_is_refused`).
+Letting other sites' pages call it would be the guard's first exception, and nothing needs
+it yet. A body is capped at 64 KiB (`a_large_body_is_refused`). What an agent asks is in
+the body, which the request log never records. rmcp writes some of it into its own events:
+the JSON-RPC `id`, which a client may make any string with newlines in it, at DEBUG and, when
+a call fails, at WARN, and the client's description of itself at INFO. So the default filter
+(`LOG_DIRECTIVES`, shared by the binary and the tests) keeps only rmcp's ERROR events, which
+are about its own transport; anything less would let a stranger write text, and whole forged
+lines, into the log (`tool_arguments_stay_out_of_the_log`, which runs under that filter at
+DEBUG with a forged `id` and an unknown tool and method). The `mcp` fuzz target posts
+arbitrary bodies under the same filter and fails on any log event that isn't one line free
+of control characters. `RUST_LOG` replaces the filter, so the binary's log format also
+escapes every control character in a span's or an event's fields: whatever a filter lets
+through, an event is one line and no escape reaches the terminal
+(`log_fields_hold_no_control_characters`). For that, every log event indice writes is one
+line; the `web_archive:` section to paste in is printed by `indice config`
+(`config_offers_the_web_archive_section`). An internal failure quotes the request's id, read when rmcp builds
+the handler for the request, since rmcp runs the tools on tasks of its own where the id's
+task-local can't be read (`an_internal_failure_quotes_its_reference`).
 
 ---
 
@@ -745,7 +795,7 @@ Queries go through Tantivy's `QueryParser`, configured in `search_faceted`:
 - **Default fields** are `title`, `headings`, `body`, `description`, and `url_tokens`, so a bare word matches any of them. Other fields are reachable with explicit `field:` syntax (`title:climate`, `domain:example.com`).
 - **AND by default** (`set_conjunction_by_default`): `climate policy` requires both terms. Users can still write `OR`, `-`, `+`, `"phrases"`, `(groups)`, and `^boost`.
 - **Field boosts** (`set_field_boost`): title matches rank highest, headings next, then body/description/URL.
-- **Lenient parsing** (`parse_query_lenient`): a malformed query (stray quote, empty `field:`) yields a best-effort query rather than an error, so the search box never returns a 500 while a user experiments with syntax. A query that parses but that the index cannot run, `field:*` on a field that is not a fast field, is a 400 in indice's own words (`search::UnsearchableQuery`). Only the query the reader typed is checked for this, before indice's own clauses and collectors join it, so a schema error in indice's own part of a search is still a 500 and is logged. `server/tests.rs::a_search_the_index_cannot_run_is_the_readers_mistake`
+- **Lenient parsing** (`parse_query_lenient`): a malformed query (stray quote, empty `field:`) yields a best-effort query rather than an error, so the search box never returns a 500 while a user experiments with syntax. A query that parses but that the index cannot run, `field:*` on a field that is not a fast field or that the index doesn't have, is a 400 in indice's own words (`search::UnsearchableQuery`). Only the query the reader typed is checked for this, before indice's own clauses and collectors join it, so a schema error in indice's own part of a search is still a 500 and is logged. `server/tests.rs::a_search_the_index_cannot_run_is_the_readers_mistake`
 
 The `<details>` "Search tips" panel on the homepage and results page documents this syntax for end users; its examples must stay in sync with this configuration.
 

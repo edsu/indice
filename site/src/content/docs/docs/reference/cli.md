@@ -271,8 +271,8 @@ Edit that file to change settings; changes apply on the next `index` or `reindex
 
 Its `web_archive:` line says whether `serve` would publish
 [web-archive.txt](/docs/reference/configuration/#publishing-web-archivetxt): `served` with the
-archive id, `off` with the settings still missing, or `invalid` with what the server would
-refuse to start over.
+archive id, `off` with the settings still missing and a `web_archive:` section to paste in,
+or `invalid` with what the server would refuse to start over.
 
 ## `indice health`
 

@@ -1868,6 +1868,9 @@ async fn a_search_the_index_cannot_run_is_the_readers_mistake() {
         "/search?q=simple%20AND%20title:*",
         "/api/search?q=title:*",
         "/collection/c/pages?search=title:*",
+        // A field the index doesn't have (field names are case-sensitive).
+        "/search?q=Title:*",
+        "/api/search?q=nofield:*",
     ] {
         let (status, _, body) = get_with(&app, path, Some("en")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");

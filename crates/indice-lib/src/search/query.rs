@@ -15,7 +15,9 @@ use super::*;
 
 /// Check that a query parsed from what a reader typed can run. The schema is
 /// indice's own, so a schema error here can only be the query asking a field
-/// for something it cannot do, and is the reader's: see [`UnsearchableQuery`].
+/// for something it cannot do, or naming a field there isn't (`Title:*`: the
+/// lenient parser keeps an unknown field for `field:*`), and is the reader's:
+/// see [`UnsearchableQuery`].
 /// It is checked alone, before indice's own clauses and collectors join it, so
 /// a schema error in those is still the server's.
 fn check_readers(searcher: &tantivy::Searcher, query: &dyn Query) -> Result<()> {
@@ -24,6 +26,9 @@ fn check_readers(searcher: &tantivy::Searcher, query: &dyn Query) -> Result<()> 
     )) {
         Ok(_) => Ok(()),
         Err(tantivy::TantivyError::SchemaError(why)) => Err(UnsearchableQuery(why).into()),
+        Err(e @ tantivy::TantivyError::FieldNotFound(_)) => {
+            Err(UnsearchableQuery(e.to_string()).into())
+        }
         Err(e) => Err(e.into()),
     }
 }

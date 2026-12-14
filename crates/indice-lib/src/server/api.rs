@@ -28,45 +28,12 @@ pub(super) async fn search_api(
     State(state): State<Arc<AppState>>,
     Query(params): Query<SearchParams>,
 ) -> impl IntoResponse {
-    if let Some(refusal) = query_too_long(&L10n::default(), &params.q) {
-        return refusal;
-    }
-    let limit = params.limit.unwrap_or(20).min(200);
-    let q = params.q;
-    match state
-        .read_index(move |s| s.search_faceted(&q, limit, 0))
-        .await
-    {
-        Ok(response) => {
-            let body = serde_json::json!({
-                "total": response.total_hits,
-                "capped": response.capped,
-                "results": response.results.iter().map(|r| serde_json::json!({
-                    "doc_type": r.doc_type,
-                    "url": r.url,
-                    "domain": r.domain,
-                    "timestamp": r.timestamp,
-                    "title": r.title,
-                    "author": r.author,
-                    "crawl_id": r.crawl_id,
-                    "crawl_name": r.crawl_name,
-                    "collection": r.collection,
-                    "snippet": r.snippet,
-                    "capture_count": r.capture_count,
-                    "status": r.status,
-                })).collect::<Vec<_>>(),
-                "facets": response.facets.iter().map(|g| serde_json::json!({
-                    "field": g.field,
-                    "label": g.label,
-                    "buckets": g.buckets.iter().map(|b| serde_json::json!({
-                        "value": b.value,
-                        "count": b.count,
-                    })).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
-            });
-            (StatusCode::OK, axum::Json(body)).into_response()
-        }
-        Err(e) => error_response(&L10n::default(), e),
+    use super::catalog::Refusal;
+    match super::catalog::search(&state, params.q, params.limit).await {
+        Ok(results) => Json(results).into_response(),
+        // Plain text, as `query_too_long` answers the search pages.
+        Err(Refusal::Bad(text)) => (StatusCode::BAD_REQUEST, text).into_response(),
+        Err(Refusal::Failed(e)) => error_response(&L10n::default(), e),
     }
 }
 
@@ -81,7 +48,7 @@ pub(super) async fn crawl_api(
         (Ok(axum::extract::Path(id)), Ok(manifest)) => {
             match super::catalog::crawl(&state, &manifest, &id) {
                 Some(record) => Json(record).into_response(),
-                None => api_not_found("crawl not found"),
+                None => api_not_found(super::catalog::CRAWL_NOT_FOUND),
             }
         }
     };
@@ -108,18 +75,7 @@ pub(super) async fn instance_api(State(state): State<Arc<AppState>>) -> Response
 pub(super) async fn collections_api(State(state): State<Arc<AppState>>) -> Response {
     let resp = match Manifest::open(&state.index_dir) {
         Err(e) => api_failure(e),
-        // A struct rather than `json!`, which would sort each summary's
-        // fields alphabetically on its way through a `Value`.
-        Ok(manifest) => {
-            #[derive(Serialize)]
-            struct List {
-                collections: Vec<super::catalog::CollectionSummary>,
-            }
-            Json(List {
-                collections: super::catalog::collections(&state, &manifest),
-            })
-            .into_response()
-        }
+        Ok(manifest) => Json(super::catalog::collection_list(&state, &manifest)).into_response(),
     };
     with_public_cors(&state, resp)
 }
@@ -136,7 +92,7 @@ pub(super) async fn collection_api(
         (Ok(axum::extract::Path(id)), Ok(manifest)) => {
             match super::catalog::collection(&state, &manifest, &id) {
                 Some(record) => Json(record).into_response(),
-                None => api_not_found("collection not found"),
+                None => api_not_found(super::catalog::COLLECTION_NOT_FOUND),
             }
         }
     };
@@ -169,26 +125,18 @@ async fn resolve_answer(
         Ok(p) => p,
         Err(e) => return api_error(e.status(), &e.body_text()),
     };
-    if p.url.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "url is required");
+    match super::catalog::resolve_captures(state, p.url, p.datetime.as_deref(), p.limit).await {
+        Ok(list) => Json(list).into_response(),
+        Err(refusal) => refusal_response(refusal),
     }
-    let near = match p.datetime.as_deref().map(super::catalog::parse_datetime) {
-        None => None,
-        Some(Some(at)) => Some(at),
-        Some(None) => return api_error(StatusCode::BAD_REQUEST, "datetime is not a date"),
-    };
-    let limit = p.limit.unwrap_or(100).min(1000);
-    let url = p.url.clone();
-    let hits = match state.read_index(move |s| s.captures(&url)).await {
-        Ok(hits) => hits,
-        Err(e) => return api_failure(e),
-    };
-    match Manifest::open(&state.index_dir) {
-        Err(e) => api_failure(e),
-        Ok(manifest) => Json(super::catalog::resolve(
-            state, &manifest, &p.url, hits, near, limit,
-        ))
-        .into_response(),
+}
+
+/// A [`Refusal`](super::catalog::Refusal) in the read-only API's shape.
+fn refusal_response(refusal: super::catalog::Refusal) -> Response {
+    use super::catalog::Refusal;
+    match refusal {
+        Refusal::Bad(message) => api_error(StatusCode::BAD_REQUEST, &message),
+        Refusal::Failed(e) => api_failure(e),
     }
 }
 

@@ -217,6 +217,46 @@ async fn search_api_returns_results() {
     );
 }
 
+/// The fields `/api/search` answers with, as sets: JSON objects are unordered,
+/// and the record that builds them is shared with the MCP `search` tool.
+#[tokio::test]
+async fn search_api_keeps_its_fields() {
+    let tmp = make_index(&["simple.wacz"]);
+    let app = public_router(tmp.path());
+    let req = Request::get("/api/search?q=example")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let keys = |v: &serde_json::Value| {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&json), ["capped", "facets", "results", "total"]);
+    assert_eq!(
+        keys(&json["results"][0]),
+        [
+            "author",
+            "capture_count",
+            "collection",
+            "crawl_id",
+            "crawl_name",
+            "doc_type",
+            "domain",
+            "snippet",
+            "status",
+            "timestamp",
+            "title",
+            "url"
+        ]
+    );
+    let group = &json["facets"][0];
+    assert_eq!(keys(group), ["buckets", "field", "label"]);
+    assert_eq!(keys(&group["buckets"][0]), ["count", "value"]);
+}
+
 /// An over-length query is refused on every surface that parses one.
 ///
 /// `q` reaches Tantivy's parser straight from an anonymous URL, and each term

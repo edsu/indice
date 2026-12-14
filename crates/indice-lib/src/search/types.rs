@@ -150,7 +150,8 @@ pub struct TimelineBucket {
 }
 
 /// The counts for one facet dimension (e.g. "Site"), highest count first.
-#[derive(Debug, Clone)]
+/// `GET /api/search` and MCP's `search` send it as it is.
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct FacetGroup {
     /// The index field name (e.g. `domain`), used to build `field:value` refine links.
     pub field: String,
@@ -160,7 +161,7 @@ pub struct FacetGroup {
 }
 
 /// One value within a facet dimension and how many results carry it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct FacetBucket {
     pub value: String,
     pub count: u64,

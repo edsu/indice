@@ -348,8 +348,7 @@ pub fn generate_archive_id() -> String {
 }
 
 /// The `web_archive:` section indice suggests, with `id` filled in: the one
-/// the starter config holds and the one the server's startup line offers to
-/// paste in. Its guesses are marked for the operator to check.
+/// the starter config holds and the one `indice config` offers to paste in. Its guesses are marked for the operator to check.
 pub fn web_archive_section(id: &str) -> String {
     format!(
         "web_archive:\n\
