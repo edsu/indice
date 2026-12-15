@@ -31,14 +31,7 @@ Builds and installs the `indice` command into `~/.cargo/bin` (needs a [Rust tool
 
 ## Container image
 
-```sh
-docker run -p 127.0.0.1:8080:8080 -v indice-data:/data ghcr.io/edsu/indice:latest \
-  serve --bind 0.0.0.0:8080 --home /data
-```
-
-A multi-arch image (`linux/amd64` and `linux/arm64`) is published to the GitHub Container Registry on every release. It carries no default command, because serving on a public interface needs an authenticating proxy and indice refuses to start without one, so `docker run` with no arguments prints the help instead of guessing.
-
-Publishing that port to anything other than loopback puts an unauthenticated write surface on your network. For a real server, use the [deployment stack](/docs/guides/deploy/), which puts a proxy and an identity provider in front.
+A multi-arch image (`linux/amd64` and `linux/arm64`) is published to the GitHub Container Registry on every release, as `ghcr.io/edsu/indice`. It is for running indice as a server behind an authenticating proxy, as the [deployment guide](/docs/guides/deploy/) does. Without a proxy, indice trusts every caller and so serves only on a loopback address, which a container's published port can't reach. To run indice on your own machine, use one of the installs above.
 
 ## From a clone (for development)
 

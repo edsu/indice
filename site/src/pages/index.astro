@@ -391,11 +391,9 @@ Download from the releases page</pre>
             </div>
             <div class="card">
               <h3>Docker</h3>
-              <pre>docker run -p 127.0.0.1:8080:8080 \
-  -v indice-data:/data \
-  ghcr.io/edsu/indice:latest \
-  serve --bind 0.0.0.0:8080 --home /data</pre>
-              <p class="note">Or the <a href={`${base}/docs/guides/deploy/`}>compose stack</a> with automatic HTTPS.</p>
+              <pre><span class="c"># a server, behind a login</span>
+docker compose up -d</pre>
+              <p class="note">The <a href={`${base}/docs/guides/deploy/`}>compose stack</a> runs indice behind Caddy and oauth2-proxy, with automatic HTTPS.</p>
             </div>
           </div>
         </div>
