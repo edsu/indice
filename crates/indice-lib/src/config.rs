@@ -514,8 +514,15 @@ impl Config {
         };
         // serde-saphyr has no YAML value type of its own; any serde tree will
         // do for inspecting keys, and serde_json's is already a dependency.
-        let doc: serde_json::Value =
-            serde_saphyr::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        // Read without a type, a scalar like `20e496` is a float too big to
+        // hold, which serde-saphyr refuses by default even in a key it skips.
+        // A generated archive id can look like that, so such a value is read
+        // as text here: the typed `Config::load` decides what it means.
+        let options = serde_saphyr::options! {
+            non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::AsString,
+        };
+        let doc: serde_json::Value = serde_saphyr::from_str_with_options(&text, options)
+            .with_context(|| format!("parsing {}", path.display()))?;
         let Some(uploads) = doc.get("uploads") else {
             return Ok(());
         };
@@ -791,6 +798,18 @@ mod tests {
             parse("index:\n  max_extract_mb: 0\n").max_extract_bytes(),
             usize::MAX
         );
+    }
+
+    #[test]
+    fn the_upload_check_reads_a_huge_number_elsewhere_as_text() {
+        // A generated id can look like a number too big for a float; read
+        // without a type, `20e496` is infinity, which stopped the server.
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(Config::path(tmp.path()), starter_config("20e496")).unwrap();
+        Config::check_upload_limits(tmp.path()).unwrap();
+        let yaml = format!("{}uploads:\n  max_mb: 0\n", starter_config("20e496"));
+        std::fs::write(Config::path(tmp.path()), yaml).unwrap();
+        assert!(Config::check_upload_limits(tmp.path()).is_err());
     }
 
     #[test]
