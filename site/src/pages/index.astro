@@ -152,7 +152,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, ''); // no trailing slash
               <p>
                 Collections, crawls, search and the captures of a URL are all read-only JSON,
                 with Memento TimeGates and TimeMaps. An MCP endpoint offers the same records
-                to an AI agent as tools, so it can search the archive without scraping it.{' '}
+                to an AI agent as tools, so it can search the archive without scraping it, and
+                a web-archive.txt tells discovery tools who runs the archive and how to query it.{' '}
                 <a href={`${base}/docs/reference/api/`}>The API →</a>
               </p>
             </div>
