@@ -15,6 +15,20 @@ use tower::ServiceExt; // for `oneshot`
 /// A router rendering the **anonymous** view of a server, as
 /// `tests/collection_replay.rs` builds it. The roster names one curator.
 fn public_router(home: &Path) -> axum::Router {
+    indice_lib::server::router(home, public_config(home)).unwrap()
+}
+
+/// [`public_router`] with a replay origin, as `tests/memento.rs` builds it,
+/// so replay pages answer rather than saying replay isn't set up.
+fn replaying_router(home: &Path) -> axum::Router {
+    let mut config = public_config(home);
+    config.replay_origin =
+        Some(indice_lib::server::ReplayOrigin::parse("http://replay.indice.test").unwrap());
+    indice_lib::server::router(home, config).unwrap()
+}
+
+/// The configuration [`public_router`] serves, writing its roster into `home`.
+fn public_config(home: &Path) -> indice_lib::server::ServerConfig {
     let roster = home.join("users.yaml");
     if !roster.exists() {
         std::fs::write(
@@ -28,7 +42,7 @@ fn public_router(home: &Path) -> axum::Router {
         "test-secret-not-sent",
     ));
     config.set_site_url("http://indice.test").unwrap();
-    indice_lib::server::router(home, config).unwrap()
+    config
 }
 
 /// A workstation's router: no forward auth, so no cross-site reads.
@@ -964,4 +978,94 @@ async fn a_capture_replay_cannot_open_is_listed_without_a_replay_url() {
     assert_eq!(json["total"], 1, "{json}");
     assert!(json["captures"][0].get("replay_url").is_none(), "{json}");
     assert!(!has_null(&json), "{json}");
+}
+
+// ── replay_url on search results ──────────────────────────────────────────────
+
+fn search_uri(q: &str) -> String {
+    let mut s = url::form_urlencoded::Serializer::new(String::new());
+    s.append_pair("q", q);
+    format!("/api/search?{}", s.finish())
+}
+
+/// Write to a home's search index and commit, as ingest or a note would.
+fn with_index(home: &Path, write: impl FnOnce(&mut indice_lib::search::SearchIndex)) {
+    let mut idx = indice_lib::search::SearchIndex::open(&home.join("index/full_text")).unwrap();
+    write(&mut idx);
+    idx.commit().unwrap();
+}
+
+/// The one result `/api/search` gives for `q`.
+async fn only_result(home: &Path, q: &str) -> serde_json::Value {
+    let (status, json, _) = get_json(public_router(home), &search_uri(q)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["total"], 1, "{json}");
+    json["results"][0].clone()
+}
+
+#[tokio::test]
+async fn a_search_result_carries_the_address_that_replays_it() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    index_extra_page(tmp.path(), &id, "https://ex.test/page");
+    let hit = only_result(tmp.path(), "extra").await;
+    let replay = hit["replay_url"].as_str().unwrap();
+    assert_eq!(
+        replay,
+        format!("http://indice.test/crawl/{id}/20240101000000/https://ex.test/page")
+    );
+    // The address names a capture the crawl holds: its replay page says
+    // which, as a memento.
+    let path = replay.strip_prefix("http://indice.test").unwrap();
+    let (status, headers, _) = get(replaying_router(tmp.path()), path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["memento-datetime"], "Mon, 01 Jan 2024 00:00:00 GMT");
+}
+
+#[tokio::test]
+async fn a_search_result_replay_cannot_open_has_no_replay_url() {
+    let (tmp, _) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    index_extra_page(tmp.path(), &id, "ftp://ex.test/file.pdf");
+    let hit = only_result(tmp.path(), "extra").await;
+    assert!(hit["replay_url"].is_null(), "{hit}");
+}
+
+/// A note has no crawl: its page opens in collection replay, on the note, as
+/// the search page links it.
+#[tokio::test]
+async fn a_note_in_search_results_replays_in_its_collection() {
+    let (tmp, coll) = home_with_collection();
+    with_index(tmp.path(), |idx| {
+        idx.index_annotation(
+            "note-1",
+            &coll,
+            STORY,
+            "20240101000000",
+            "Carol",
+            "zygomorphic",
+        )
+        .unwrap();
+    });
+    let hit = only_result(tmp.path(), "zygomorphic").await;
+    assert_eq!(hit["doc_type"], "annotation");
+    assert_eq!(
+        hit["replay_url"],
+        format!("http://indice.test/collection/{coll}/20240101000000/{STORY}#note=note-1")
+    );
+}
+
+/// A crawl's own record is the crawl, not a capture: there is no one page to
+/// replay.
+#[tokio::test]
+async fn a_crawl_record_in_search_results_has_no_replay_url() {
+    let (tmp, coll) = home_with_collection();
+    let id = a_wacz_id(tmp.path());
+    with_index(tmp.path(), |idx| {
+        idx.index_collection(&id, "a", &coll, "quincunxial")
+            .unwrap();
+    });
+    let hit = only_result(tmp.path(), "quincunxial").await;
+    assert_eq!(hit["doc_type"], "collection");
+    assert!(hit["replay_url"].is_null(), "{hit}");
 }

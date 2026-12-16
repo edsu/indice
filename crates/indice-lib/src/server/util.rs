@@ -68,6 +68,25 @@ pub(super) fn replay_href(scope: ReplayScope, ts: &str, url: &str) -> Option<Str
     })
 }
 
+/// Where a search result opens in replay, the one place the search page and
+/// the search records (`/api/search`, MCP's `search`) decide it, so the two
+/// can't disagree. A page opens in its crawl; a note in its collection on the
+/// note (`note_replay_href`), since a note belongs to no crawl. `None` for a
+/// crawl's own record, which is no one capture, and for a URL replay can't
+/// open.
+pub(super) fn search_result_href(r: &crate::search::SearchResult) -> Option<String> {
+    match r.doc_type.as_str() {
+        "collection" => None,
+        "annotation" => super::collection::note_replay_href(
+            &r.collection,
+            &r.timestamp,
+            &r.url,
+            &r.annotation_id,
+        ),
+        _ => replay_href(ReplayScope::Crawl(&r.crawl_id), &r.timestamp, &r.url),
+    }
+}
+
 /// An archived URL as the tail of a replay path, as a browser would request
 /// it: parsed and serialized by the URL standard, which lowercases the scheme
 /// and host, percent-encodes what a link can't hold (spaces, quotes,

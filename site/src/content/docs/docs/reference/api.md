@@ -487,7 +487,8 @@ curl 'http://127.0.0.1:8080/api/search?q=climate+site:example.com&limit=5'
       "collection": "example-collection",
       "snippet": "…an annual <mark>climate</mark> report…",
       "capture_count": 3,
-      "status": 200
+      "status": 200,
+      "replay_url": "http://127.0.0.1:8080/crawl/4eefdff3/20250802185600/https://example.com/report"
     }
   ],
   "facets": [
@@ -502,7 +503,7 @@ curl 'http://127.0.0.1:8080/api/search?q=climate+site:example.com&limit=5'
 **Fields**
 
 - `total`: number of matching documents; `capped` is `true` when that count is approximate (very large result sets).
-- `results[]`: up to `limit` hits, each with: `doc_type` (media bucket, e.g. `html`, `pdf`, or `annotation` for a [note](/docs/guides/annotations/)), `url`, `domain`, `timestamp` (the capture time), `title`, `author` (set for annotation hits), `crawl_id` (8-char id) and `crawl_name`, `collection` (slug), `snippet` (a hit-highlighted excerpt, with `<mark>` around matches), `capture_count` (how many times this URL was captured, grouped into one result), and `status` (the archived HTTP status).
+- `results[]`: up to `limit` hits, each with: `doc_type` (media bucket, e.g. `html`, `pdf`, or `annotation` for a [note](/docs/guides/annotations/)), `url`, `domain`, `timestamp` (the capture time), `title`, `author` (set for annotation hits), `crawl_id` (8-char id) and `crawl_name`, `collection` (slug), `snippet` (a hit-highlighted excerpt, with `<mark>` around matches), `capture_count` (how many times this URL was captured, grouped into one result), `status` (the archived HTTP status), and `replay_url`, the address the search page links the result to: the capture in its crawl's replay, or for a note, its page in the collection's replay opened on the note. It is `null` for a URL replay can't open, such as one that isn't http(s), and for a crawl's own record (`doc_type` `collection`), which is not one capture.
 - `facets[]`: facet groups, each `{ field, label, buckets: [{ value, count }] }`, matching the sidebar on the search page.
 
 ## `GET /api/annotations`

@@ -696,6 +696,10 @@ pub(super) struct SearchHit {
     pub snippet: String,
     pub capture_count: usize,
     pub status: Option<u16>,
+    /// The absolute address that opens the result in replay, as the search
+    /// page links it (`search_result_href`). `null` like the record's other
+    /// absent fields.
+    pub replay_url: Option<String>,
 }
 
 /// The first `limit` results for `query` (20 when unset, at most 200), for
@@ -729,6 +733,7 @@ pub(super) async fn search(
             .results
             .into_iter()
             .map(|r| SearchHit {
+                replay_url: search_result_href(&r).map(|href| format!("{}{href}", state.origin)),
                 doc_type: r.doc_type,
                 url: r.url,
                 domain: r.domain,
