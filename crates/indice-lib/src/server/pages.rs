@@ -269,26 +269,17 @@ pub(super) async fn search_page(
                 r.title.clone()
             };
 
-            // Where a page can't be replayed (a note on no page, a URL replay
-            // can't open), the crawl or collection it belongs to.
+            // Where a result can't be replayed (a note on no page, a URL
+            // replay can't open, a crawl's own record), the crawl or
+            // collection it belongs to.
             let crawl_page = format!("/crawl/{}", url_encode(&r.crawl_id));
-            let href = if is_annotation {
-                // Notes carry no crawl; open the annotated page in the collection
-                // replay (where the note re-anchors + highlights via the panel).
-                super::collection::note_replay_href(
-                    &r.collection,
-                    &r.timestamp,
-                    &r.url,
-                    &r.annotation_id,
-                )
-                .unwrap_or_else(|| format!("/collection/{coll_href}"))
-            } else if is_collection {
-                // A crawl's own record: its page, which has the Replay button.
-                crawl_page
-            } else {
-                replay_href(ReplayScope::Crawl(&r.crawl_id), &r.timestamp, &r.url)
-                    .unwrap_or(crawl_page)
-            };
+            let href = search_result_href(r).unwrap_or_else(|| {
+                if is_annotation {
+                    format!("/collection/{coll_href}")
+                } else {
+                    crawl_page
+                }
+            });
 
             // Prefer the hit-highlighted body snippet; if the query didn't match
             // the body (e.g. a title-only or URL-only hit), fall back to the

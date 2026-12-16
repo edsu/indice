@@ -129,8 +129,8 @@ impl Mcp {
     #[tool(
         description = "Search the full text of the archived pages. Returns the best matches, \
                        one per URL, with the crawl and collection each came from, a snippet, \
-                       and facet counts. Takes words; to look up one exact URL, use \
-                       resolve_url."
+                       the replay_url that opens it in the archive, and facet counts. Takes \
+                       words; to look up one exact URL, use resolve_url."
     )]
     async fn search(
         &self,

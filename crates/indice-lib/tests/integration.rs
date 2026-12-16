@@ -245,6 +245,7 @@ async fn search_api_keeps_its_fields() {
             "crawl_name",
             "doc_type",
             "domain",
+            "replay_url",
             "snippet",
             "status",
             "timestamp",
