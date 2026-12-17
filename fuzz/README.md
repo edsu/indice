@@ -6,6 +6,7 @@ These are [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for the 
 | --- | --- |
 | `warc` | Decompressed WARC records, and `warcinfo` fields |
 | `warc_slice` | One record's bytes as a CDX lookup fetches them, gzipped or plain |
+| `http_body` | Response bodies with a `Content-Encoding` and maybe a `chunked` mark, as indexing unframes and inflates them before reading their text, checking that what is inflated stays within the limit |
 | `wacz` | Whole WACZ files: `datapackage.json`, the page lists, nested WACZs, stored WARCs, `warcinfo`, the CDX index |
 | `wacz_members` | WACZs built from the member names indice looks for, so the fuzzer spends its time on member contents rather than on ZIP structure |
 | `search` | Search queries up to the server's 2 KiB limit, against a small index built once per run |

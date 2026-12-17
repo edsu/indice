@@ -9,6 +9,7 @@ pub mod events;
 mod fsio;
 #[doc(hidden)]
 pub mod fuzz;
+pub mod http_body;
 pub mod http_range;
 pub mod i18n;
 pub mod identity;

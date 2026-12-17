@@ -2133,3 +2133,80 @@ fn a_wacz_bomb_is_refused_and_not_added() {
     let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
     assert!(manifest.waczs.is_empty(), "the crawl must not be added");
 }
+
+// ── Compressed responses ──────────────────────────────────────────────────────
+
+/// A WARC response record for `uri` whose HTTP message has `headers` and
+/// `body`, as a crawler that kept the response's encoding writes it.
+fn response_record(n: u32, uri: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+    let mut http =
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{headers}\r\n").into_bytes();
+    http.extend_from_slice(body);
+    let mut rec = format!(
+        "WARC/1.1\r\nWARC-Type: response\r\n\
+         WARC-Record-ID: <urn:uuid:00000000-0000-4000-8000-{n:012}>\r\n\
+         WARC-Date: 2023-03-27T14:41:45Z\r\nWARC-Target-URI: {uri}\r\n\
+         Content-Type: application/http; msgtype=response\r\nContent-Length: {}\r\n\r\n",
+        http.len()
+    )
+    .into_bytes();
+    rec.extend_from_slice(&http);
+    rec.extend_from_slice(b"\r\n\r\n");
+    rec
+}
+
+/// Pages recorded compressed, as Cloudflare sent lists.w3.org's (brotli,
+/// with a `chunked` header on a body already unframed), are found by their
+/// words and titled, from a WACZ built and indexed as any other.
+#[test]
+fn compressed_pages_are_indexed_as_their_text() {
+    use std::io::Write;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let home = tmp.path();
+    let page = |title: &str, word: &str| {
+        format!("<html><head><title>{title}</title></head><body><p>{word}</p></body></html>")
+    };
+    let mut br = Vec::new();
+    {
+        let mut w = brotli::CompressorWriter::new(&mut br, 4096, 5, 22);
+        w.write_all(page("RE: Change language", "hypermedia").as_bytes())
+            .unwrap();
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(page("Gzipped", "sesquipedalian").as_bytes())
+        .unwrap();
+    let gz = gz.finish().unwrap();
+
+    let mut warc = response_record(
+        1,
+        "https://lists.w3.org/Archives/Public/www-talk/2008NovDec/0044.html",
+        "Transfer-Encoding: chunked\r\nContent-Encoding: br\r\n",
+        &br,
+    );
+    warc.extend(response_record(
+        2,
+        "https://ex.test/gz",
+        "Content-Encoding: gzip\r\n",
+        &gz,
+    ));
+    let warc_path = home.join("compressed.warc");
+    std::fs::write(&warc_path, warc).unwrap();
+    let built = indice_lib::wacz_build::build_wacz(
+        &[warc_path],
+        &Default::default(),
+        &home.join("archive"),
+        "compressed",
+    )
+    .unwrap();
+    indice_lib::index::index_path(&built.path, home, None, "coll").unwrap();
+
+    let idx = indice_lib::search::SearchIndex::open(&home.join("index/full_text")).unwrap();
+    for (word, title) in [
+        ("hypermedia", "RE: Change language"),
+        ("sesquipedalian", "Gzipped"),
+    ] {
+        let hits = idx.search(word, 10).unwrap();
+        assert_eq!(hits.len(), 1, "{word}");
+        assert_eq!(hits[0].title, title);
+    }
+}

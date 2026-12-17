@@ -45,6 +45,7 @@ rayon = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
 flate2 = { workspace = true }
+brotli-decompressor = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true }
 tokio-util = { workspace = true }
@@ -54,6 +55,8 @@ tokio-stream = { workspace = true }
 version = "3"
 
 [dev-dependencies]
+# Brotli-encodes test bodies. Already in the tree through tower-http.
+brotli = "8"
 # The catalogs' syntax tree, so a test can compare each message's `$variables`
 # across languages. Already in the tree through fluent-bundle.
 fluent-syntax = "0.12"

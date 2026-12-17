@@ -14,6 +14,7 @@ on:
       - "crates/indice-lib/src/warc.rs"
       - "crates/indice-lib/src/wacz.rs"
       - "crates/indice-lib/src/http_range.rs"
+      - "crates/indice-lib/src/http_body.rs"
       - "crates/indice-lib/src/search/**"
       - "crates/indice-lib/src/markdown.rs"
       - "crates/indice-lib/src/thumbnail.rs"
@@ -53,6 +54,7 @@ jobs:
         include:
           - target: warc
           - target: warc_slice
+          - target: http_body
           - target: wacz
           - target: wacz_members
           - target: html

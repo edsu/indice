@@ -50,6 +50,37 @@ pub fn wacz(data: &[u8]) {
     }
 }
 
+/// A response body as indexing decodes it for text (`http_body::decode`): the
+/// first byte's low bit marks it `Transfer-Encoding: chunked`, the bytes to
+/// the first NUL are its `Content-Encoding`, and the rest is the body. Any
+/// page in an uploaded WACZ reaches it. Beyond not panicking, what it decodes
+/// to is never more than [`LIMIT`], or than the body when that is longer,
+/// since unframing a chunked body only shortens it.
+pub fn http_body(data: &[u8]) {
+    let Some((&flags, rest)) = data.split_first() else {
+        return;
+    };
+    let (encoding, body) = match rest.iter().position(|&b| b == 0) {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (rest, &[][..]),
+    };
+    let mut headers = vec![(
+        "Content-Encoding".to_string(),
+        String::from_utf8_lossy(encoding).into_owned(),
+    )];
+    if flags & 1 == 1 {
+        headers.push(("Transfer-Encoding".into(), "chunked".into()));
+    }
+    let limit = LIMIT as usize;
+    if let Ok(out) = crate::http_body::decode(&headers, body, limit) {
+        assert!(
+            out.len() <= limit.max(body.len()),
+            "{} bytes decoded",
+            out.len()
+        );
+    }
+}
+
 /// An HTML response as indexing reads it for text, and as thumbnailing reads
 /// the main page for images. Any page in an uploaded WACZ reaches both.
 pub fn html(data: &[u8]) {

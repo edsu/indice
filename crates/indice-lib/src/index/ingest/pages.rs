@@ -859,14 +859,72 @@ fn fetch_raw_records<F: RangeFetch>(
                 gate.held,
             )
         }) {
-        Ok(records) => Ok(records
-            .iter()
-            .filter_map(|r| record_to_raw(r, extract, pdf))
+        Ok(mut records) => Ok(records
+            .iter_mut()
+            .filter_map(|r| {
+                let gate = Gate {
+                    lock: gate.lock,
+                    held: &mut *gate.held,
+                };
+                decode_payload(r, extract, limit, gate);
+                record_to_raw(r, extract, pdf)
+            })
             .collect()),
         Err(e) if crate::http_range::is_stall(&e) => Err(e),
         Err(e) => {
             tracing::warn!(url = %c.url, "skipping unreadable CDX record: {e:#}");
             Ok(Vec::new())
+        }
+    }
+}
+
+/// Decode a fetched response's body in place, as its headers say
+/// ([`crate::http_body`]), so its text is read as a browser would show it: a
+/// WARC keeps a response as it came over the wire, so a crawler that accepted
+/// compression stores compressed bytes. Only the HTML and PDF responses
+/// [`record_to_raw`] reads are decoded.
+///
+/// A body inflates no further than `extract` plus a byte, so a PDF that
+/// inflates past the limit is seen to, and never past `member`, the limit a
+/// record is held to as stored. One that inflates past [`SMALL_RECORD`] takes
+/// the large-record lock before it is held whole, as a record that large as
+/// stored does, and is inflated again in full: that is rare, and simpler than
+/// resuming. A body that won't decode, as one a crawler decoded but kept the
+/// header of, is left as it was before its `Content-Encoding` and named in a
+/// warning.
+fn decode_payload(record: &mut WarcRecord, extract: usize, member: u64, gate: Gate<'_, '_>) {
+    if record.payload.is_empty() || !record.warc_type.eq_ignore_ascii_case("response") {
+        return;
+    }
+    let mime = record.content_type.to_ascii_lowercase();
+    if !mime.contains("html") && !mime.contains("pdf") {
+        return;
+    }
+    let limit = extract
+        .saturating_add(1)
+        .min(usize::try_from(member).unwrap_or(usize::MAX));
+    let small = SMALL_RECORD as usize;
+    let mut bytes = decoded(record, limit.min(small + 1));
+    if limit > small + 1 && bytes.as_ref().is_some_and(|b| b.len() > small) {
+        if gate.held.is_none() {
+            *gate.held = Some(gate.lock.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+        bytes = decoded(record, limit);
+    }
+    if let Some(bytes) = bytes {
+        record.payload = bytes;
+    }
+}
+
+/// `record`'s body decoded to at most `limit` bytes, or `None` to read it as
+/// stored.
+fn decoded(record: &WarcRecord, limit: usize) -> Option<Vec<u8>> {
+    match crate::http_body::decode(&record.http_headers, &record.payload, limit) {
+        Ok(std::borrow::Cow::Owned(bytes)) => Some(bytes),
+        Ok(std::borrow::Cow::Borrowed(_)) => None,
+        Err(e) => {
+            tracing::warn!(url = %record.target_uri, "{e}; read without decoding");
+            e.body.into_owned().into()
         }
     }
 }
@@ -1538,6 +1596,177 @@ mod tests {
             http_headers: Vec::new(),
             offset: 0,
             record_length: 0,
+        }
+    }
+
+    /// `rec` as a fetched record reaches text extraction: its body decoded
+    /// ([`decode_payload`]), under no member limit, then read for at most
+    /// `extract` bytes.
+    fn read(mut rec: WarcRecord, extract: usize) -> Option<RawRecord> {
+        let lock = Mutex::new(());
+        let mut held = None;
+        decode_payload(
+            &mut rec,
+            extract,
+            u64::MAX,
+            Gate {
+                lock: &lock,
+                held: &mut held,
+            },
+        );
+        record_to_raw(&rec, extract, &PDF)
+    }
+
+    /// [`response`], recorded with `headers`, as a crawler that kept the
+    /// response's encoding stores it.
+    fn encoded(
+        uri: &str,
+        content_type: &str,
+        headers: &[(&str, &str)],
+        payload: &[u8],
+    ) -> WarcRecord {
+        let mut rec = response(uri, content_type, payload);
+        rec.http_headers = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        rec
+    }
+
+    fn gzip(b: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(b).unwrap();
+        e.finish().unwrap()
+    }
+
+    fn brotli(b: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = Vec::new();
+        {
+            let mut w = ::brotli::CompressorWriter::new(&mut out, 4096, 5, 22);
+            w.write_all(b).unwrap();
+        }
+        out
+    }
+
+    const HYPERMAIL: &[u8] =
+        b"<html><head><title>RE: Change language</title></head><body><p>POST or GET</p></body></html>";
+
+    /// A response recorded as it was sent, compressed, is read as its text:
+    /// lists.w3.org's pages came brotli-encoded, with a `chunked` header on a
+    /// body the crawler had already unframed.
+    #[test]
+    fn a_compressed_page_is_read_as_its_text() {
+        let lists = encoded(
+            "https://lists.w3.org/Archives/Public/www-talk/2008NovDec/0044.html",
+            "text/html",
+            &[("Transfer-Encoding", "chunked"), ("Content-Encoding", "br")],
+            &brotli(HYPERMAIL),
+        );
+        let gzipped = encoded(
+            "https://ex.test/",
+            "text/html",
+            &[("Content-Encoding", "gzip")],
+            &gzip(HYPERMAIL),
+        );
+        for rec in [lists, gzipped] {
+            let uri = rec.target_uri.clone();
+            let Some(RawRecord::Html { title, body, .. }) = read(rec, 1 << 20) else {
+                panic!("{uri} should be a page");
+            };
+            assert_eq!(title, "RE: Change language");
+            assert!(body.contains("POST or GET"), "{body}");
+        }
+    }
+
+    /// A crawler that decoded the body but kept the header stores a body that
+    /// isn't what the header says: it is read as stored.
+    #[test]
+    fn a_page_its_header_wrongly_calls_compressed_is_read_as_stored() {
+        let rec = encoded(
+            "https://ex.test/",
+            "text/html",
+            &[("Content-Encoding", "gzip")],
+            HYPERMAIL,
+        );
+        let Some(RawRecord::Html { title, .. }) = read(rec, 1 << 20) else {
+            panic!("the stored page should be read");
+        };
+        assert_eq!(title, "RE: Change language");
+    }
+
+    /// The extract limit counts decoded bytes: a compressed PDF that inflates
+    /// past it is indexed by its file name, unread, however small it was
+    /// stored.
+    #[test]
+    fn a_compressed_pdf_past_the_limit_once_inflated_is_unread() {
+        let rec = encoded(
+            "https://ex.test/report.pdf",
+            "application/pdf",
+            &[("Content-Encoding", "gzip")],
+            &gzip(&[b'x'; 64]),
+        );
+        assert!(rec.payload.len() < 32);
+        let Some(RawRecord::Html { title, body, .. }) = read(rec, 32) else {
+            panic!("a PDF past the limit should still be a page");
+        };
+        assert_eq!(title, "report.pdf");
+        assert!(body.is_empty());
+    }
+
+    /// With `index.max_extract_mb: 0`, no limit on text, a compressed body is
+    /// still inflated no further than the record limit, which bounds a
+    /// stored one.
+    #[test]
+    fn a_compressed_body_inflates_no_further_than_the_record_limit() {
+        let mut rec = encoded(
+            "https://ex.test/",
+            "text/html",
+            &[("Content-Encoding", "gzip")],
+            &gzip(&vec![b'a'; 1 << 20]),
+        );
+        let lock = Mutex::new(());
+        let mut held = None;
+        decode_payload(
+            &mut rec,
+            usize::MAX,
+            1000,
+            Gate {
+                lock: &lock,
+                held: &mut held,
+            },
+        );
+        assert!(rec.payload.len() <= 1000, "{}", rec.payload.len());
+    }
+
+    /// A body that inflates past `SMALL_RECORD` takes the large-record lock
+    /// before it is held whole, as a record that large as stored does, so
+    /// workers don't each hold one at once. A small one doesn't.
+    #[test]
+    fn a_body_inflating_past_a_small_record_waits_its_turn() {
+        let lock = Mutex::new(());
+        let big = SMALL_RECORD as usize + 1;
+        for (size, takes_lock) in [(1000, false), (big, true)] {
+            let page = [b"<html><body>".as_slice(), &vec![b'a'; size]].concat();
+            let mut rec = encoded(
+                "https://ex.test/",
+                "text/html",
+                &[("Content-Encoding", "br")],
+                &brotli(&page),
+            );
+            let mut held = None;
+            decode_payload(
+                &mut rec,
+                usize::MAX,
+                u64::MAX,
+                Gate {
+                    lock: &lock,
+                    held: &mut held,
+                },
+            );
+            assert_eq!(rec.payload, page, "{size}");
+            assert_eq!(held.is_some(), takes_lock, "{size}");
         }
     }
 

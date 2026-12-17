@@ -39,6 +39,11 @@ done <<'EOF'
 /api/timegate/20201399/http:/ex.test/||
 /api/timegate/20200101000000123/https://ex.test/2021|y=2020|
 EOF
+mkdir -p corpus/http_body
+{ printf '\000gzip\000'; printf '<html><title>T</title>text</html>' | gzip -c; } > corpus/http_body/1
+printf '\001\000%b' '5\r\nhello\r\n0\r\n\r\n' > corpus/http_body/2
+{ printf '\001gzip, deflate\000'; printf 'x' | gzip -c; } > corpus/http_body/3
+printf '\000br\000\013\002\200<html>\003' > corpus/http_body/4
 mkdir -p corpus/mcp
 printf '%s' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' > corpus/mcp/1
 printf '%s' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"\"sea level\" -climate site:example.com","limit":5}}}' > corpus/mcp/2
