@@ -228,8 +228,9 @@ impl ureq::unversioned::resolver::Resolver for PublicOnlyResolver {
                 io::ErrorKind::PermissionDenied,
                 format!(
                     "refusing to fetch {}: it resolves to {}, which is on this machine or this \
-                 network. indice fetches curator-supplied locations only from public \
-                 addresses when it runs behind an auth proxy.",
+                 network. indice fetches an address someone else chose (a curator's URL \
+                 behind an auth proxy, or a WACZ that a remote collection.json lists on \
+                 another host) only from public addresses.",
                     uri.host().unwrap_or("that host"),
                     bad.ip(),
                 ),
@@ -426,7 +427,7 @@ fn jitter(base: Duration) -> Duration {
 /// curator gives can carry a password (`user:pass@`) or a presigned
 /// signature in its query, and the log keeps neither: it is read by whoever
 /// runs the server, and kept as long as they keep logs.
-pub(crate) fn without_secrets(text: &str) -> String {
+pub fn without_secrets(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("://") {
@@ -619,10 +620,12 @@ fn http_agent_with(policy: FetchPolicy, t: Timeouts) -> ureq::Agent {
                 && ureq::Proxy::try_from_env().is_some()
             {
                 tracing::warn!(
-                    "ignoring the proxy from the environment when fetching a \
-                     curator-supplied URL: a proxy resolves the address itself, which \
-                     would bypass the check that it is public. Pass \
-                     --allow-internal-fetch if this instance must fetch through a proxy."
+                    "ignoring the proxy from the environment when fetching an address \
+                     someone else chose: a proxy resolves the address itself, which would \
+                     bypass the check that it is public. For `indice serve`, pass \
+                     --allow-internal-fetch if it must fetch through a proxy; for a \
+                     collection.json that lists WACZs on another host, save it and \
+                     index the file."
                 );
             }
             ureq::Agent::with_parts(

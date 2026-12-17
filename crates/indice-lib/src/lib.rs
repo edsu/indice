@@ -15,6 +15,7 @@ pub mod identity;
 pub mod index;
 pub mod llm;
 pub mod markdown;
+pub mod multi_wacz;
 pub mod pdf;
 pub mod search;
 pub mod server;

@@ -27,7 +27,7 @@ authoritative summary; this page gives the detail.
 
 ## `indice index`
 
-Index one or more WACZ files or `http(s)://` URLs into a collection.
+Index one or more WACZ files or `http(s)://` URLs into a collection, or every WACZ a `collection.json` lists.
 
 ```text
 indice index [OPTIONS] --collection <NAME> <PATH|URL>...
@@ -71,6 +71,19 @@ skipped.
 
 **Multi-WACZ.** A WACZ that bundles other WACZs, e.g. a Browsertrix combined-collection
 download, is detected automatically, and its inner crawls are indexed too, as one entry.
+
+**A collection.json.** A path or URL ending in `.json` is read as a multi-WACZ package, the
+`collection.json` some archives publish to list their WACZs (for example
+`https://data.source.coop/harvard-lil/epa-archive/collection.json`). indice indexes every WACZ in
+its `resources` list as if you had named each one, so each becomes its own crawl in the
+`--collection` you give, and `--download` and `--force` work as above. A rerun skips the WACZs
+already indexed, so an interrupted ingest resumes, but a `--download` run fetches each one again
+(see **Resumable**). Each `path` is resolved against the package's own location. A remote
+package may list WACZs on its own host (scheme, host and port), fetched the way the package was, or
+WACZs at public `http(s)` addresses elsewhere: not files on your disk, and not another host on this
+machine or your network, since its publisher chose those. To index a package that lists WACZs on
+such a host, save the `collection.json` and index the file; what a local package lists is fetched
+as if you had typed it. The listed `hash` and `bytes` aren't checked.
 
 **Automatic compaction.** When a batch ingest leaves the index fragmented into many segments (which
 slows every query), indice compacts it at the end of the run so you don't have to remember
