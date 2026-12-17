@@ -78,11 +78,12 @@ download, is detected automatically, and its inner crawls are indexed too, as on
 its `resources` list as if you had named each one, so each becomes its own crawl in the
 `--collection` you give, and `--download` and `--force` work as above. A rerun skips the WACZs
 already indexed, so an interrupted ingest resumes, but a `--download` run fetches each one again
-(see **Resumable**). Each `path` is resolved against the package's own location. A remote package
-may only list WACZs at public `http(s)` addresses, since its publisher chose them: not files on
-your disk, and not hosts on this machine or your network. To index a package served on your
-network, save the `collection.json` and index the file; what a local package lists is fetched as if
-you had typed it. The listed `hash` and `bytes` aren't checked.
+(see **Resumable**). Each `path` is resolved against the package's own location. A remote
+package may list WACZs on its own host (scheme, host and port), fetched the way the package was, or
+WACZs at public `http(s)` addresses elsewhere: not files on your disk, and not another host on this
+machine or your network, since its publisher chose those. To index a package that lists WACZs on
+such a host, save the `collection.json` and index the file; what a local package lists is fetched
+as if you had typed it. The listed `hash` and `bytes` aren't checked.
 
 **Automatic compaction.** When a batch ingest leaves the index fragmented into many segments (which
 slows every query), indice compacts it at the end of the run so you don't have to remember

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use indice_lib::http_range::FetchPolicy;
+use indice_lib::http_range::{without_secrets, FetchPolicy};
 use tracing_subscriber::field::RecordFields;
 use tracing_subscriber::fmt::{
     format::{DefaultFields, Format, FormatEvent, Writer},
@@ -804,9 +804,12 @@ fn expand_packages(locations: Vec<String>) -> Result<Vec<(String, FetchPolicy)>>
     for location in locations {
         if indice_lib::multi_wacz::is_package(&location) {
             let package = indice_lib::multi_wacz::expand(&location)?;
-            let n = package.locations.len();
-            tracing::info!(source = %location, "collection.json lists {n} WACZs");
-            out.extend(package.locations.into_iter().map(|l| (l, package.fetch)));
+            let n = package.waczs.len();
+            tracing::info!(
+                source = %without_secrets(&location),
+                "collection.json lists {n} WACZs"
+            );
+            out.extend(package.waczs);
         } else {
             out.push((location, FetchPolicy::Unrestricted));
         }
@@ -1133,7 +1136,7 @@ async fn run(cli: Cli) -> Result<()> {
                 // No bar is active between WACZs (each begins/finishes its own),
                 // so this logs cleanly without colliding with the bar.
                 tracing::info!(
-                    source = %location,
+                    source = %without_secrets(location),
                     progress = format!("{}/{}", i + 1, total),
                     "indexing"
                 );

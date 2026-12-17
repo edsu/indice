@@ -29,25 +29,37 @@ pub enum Base {
 }
 
 impl Base {
-    /// Where the WACZs a package lists may be fetched from. A remote
-    /// package's publisher chose those addresses, not the operator, so they
-    /// must be public: the same reason a remote package can't list a `file:`
-    /// path. The operator holds a local package, so what it lists is theirs,
-    /// as if they had typed it. To index a package served on the LAN, save it
-    /// and index the file.
-    pub fn fetch_policy(&self) -> FetchPolicy {
+    /// Where the WACZ at `entry`, one this package lists, may be fetched from.
+    ///
+    /// The operator chose the package's address. A WACZ on the same origin
+    /// (scheme, host and port) is fetched as the package was: the publisher
+    /// listing other paths there reaches nothing the operator's own choice of
+    /// host didn't already. That covers the usual package, whose paths are
+    /// relative, including one served on the LAN or through an egress proxy.
+    /// A WACZ on any other host is the publisher's choice, so it must be
+    /// public, for the reason a remote package can't list a `file:` path.
+    /// The operator holds a local package, so what it lists is fetched as if
+    /// they had typed it; that is how to index a package that lists WACZs on
+    /// a private host other than its own.
+    pub fn fetch_policy(&self, entry: &str) -> FetchPolicy {
         match self {
-            Base::Url(_) => FetchPolicy::PublicOnly,
+            Base::Url(base) => {
+                let same_origin = url::Url::parse(entry).is_ok_and(|e| e.origin() == base.origin());
+                if same_origin {
+                    FetchPolicy::Unrestricted
+                } else {
+                    FetchPolicy::PublicOnly
+                }
+            }
             Base::Dir(_) => FetchPolicy::Unrestricted,
         }
     }
 }
 
-/// A package's WACZ locations, and where they may be fetched from.
+/// A package's WACZ locations, each with where it may be fetched from.
 #[derive(Debug)]
 pub struct Expanded {
-    pub locations: Vec<String>,
-    pub fetch: FetchPolicy,
+    pub waczs: Vec<(String, FetchPolicy)>,
 }
 
 /// Whether `location` names a package: its path ends in `.json`, ignoring
@@ -141,10 +153,14 @@ pub fn expand(location: &str) -> Result<Expanded> {
             };
             (read_capped(file, MAX_PACKAGE_BYTES)?, Base::Dir(dir))
         };
-        Ok(Expanded {
-            locations: resolve(&bytes, &base)?,
-            fetch: base.fetch_policy(),
-        })
+        let waczs = resolve(&bytes, &base)?
+            .into_iter()
+            .map(|w| {
+                let fetch = base.fetch_policy(&w);
+                (w, fetch)
+            })
+            .collect();
+        Ok(Expanded { waczs })
     };
     read().with_context(|| format!("reading collection.json {}", without_secrets(location)))
 }
@@ -213,14 +229,25 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_package_lists_public_addresses_only() {
-        // Its publisher chose the WACZ URLs, not the operator.
+    fn a_remote_package_may_list_its_own_host_or_public_ones() {
+        // The operator chose the package's host, so WACZs there are fetched
+        // as the package is. Another host is the publisher's choice.
+        let base = url("https://h.test/epa/c.json");
+        for same in ["https://h.test/a.wacz", "https://H.test:443/x/b.wacz?sig=1"] {
+            assert_eq!(base.fetch_policy(same), FetchPolicy::Unrestricted, "{same}");
+        }
+        for other in [
+            "https://other.test/a.wacz",
+            "http://h.test/a.wacz",
+            "https://h.test:8443/a.wacz",
+            "http://169.254.169.254/a.wacz",
+        ] {
+            assert_eq!(base.fetch_policy(other), FetchPolicy::PublicOnly, "{other}");
+        }
+        // The operator holds a local package, so what it lists is theirs.
+        let dir = Base::Dir("/pkg".into());
         assert_eq!(
-            url("https://h.test/c.json").fetch_policy(),
-            FetchPolicy::PublicOnly
-        );
-        assert_eq!(
-            Base::Dir("/pkg".into()).fetch_policy(),
+            dir.fetch_policy("http://169.254.169.254/a.wacz"),
             FetchPolicy::Unrestricted
         );
     }
@@ -289,9 +316,14 @@ mod tests {
         let pkg = dir.path().join("collection.json");
         std::fs::write(&pkg, br#"{"resources":[{"path":"a.wacz"}]}"#).unwrap();
         let got = expand(pkg.to_str().unwrap()).unwrap();
-        assert_eq!(got.locations, [dir.path().join("a.wacz").to_string_lossy()]);
         // The operator holds a local package, so what it lists is theirs.
-        assert_eq!(got.fetch, FetchPolicy::Unrestricted);
+        assert_eq!(
+            got.waczs,
+            [(
+                dir.path().join("a.wacz").to_string_lossy().into_owned(),
+                FetchPolicy::Unrestricted
+            )]
+        );
         std::fs::write(&pkg, b"{}").unwrap();
         let err = expand(pkg.to_str().unwrap()).unwrap_err();
         assert!(format!("{err:#}").contains("collection.json"), "{err:#}");
