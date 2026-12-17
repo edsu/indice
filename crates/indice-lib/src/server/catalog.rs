@@ -190,6 +190,11 @@ pub(super) struct CollectionRecord {
     /// The members' status counts, summed.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub status_counts: BTreeMap<u16, u64>,
+    /// The sites (registrable domains) the collection's pages are on, busiest
+    /// first, as the search page's Site facet counts them for it.
+    pub sites: Vec<crate::search::FacetBucket>,
+    /// Whether the collection is on more sites than `sites` lists.
+    pub sites_capped: bool,
     pub created: String,
     /// Who created the collection, by display name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -398,13 +403,41 @@ fn collection_thumbnail(state: &AppState, c: &Collection, members: &[&Wacz]) -> 
 }
 
 /// The collection `id`, matched exactly, or `None` when there is no such
-/// collection.
-pub(super) fn collection(
+/// collection. An error is the index failing to give its sites.
+pub(super) async fn collection(
     state: &AppState,
     manifest: &Manifest,
     id: &str,
+) -> anyhow::Result<Option<CollectionRecord>> {
+    if manifest.collection_by_id(id).is_none() {
+        return Ok(None);
+    }
+    let overview = collection_overview(state, id).await?;
+    Ok(collection_record(state, manifest, id, &overview))
+}
+
+/// What the index holds of collection `id`: the facet counts its record's
+/// sites come from, and the browse aids its page shows.
+pub(super) async fn collection_overview(
+    state: &AppState,
+    id: &str,
+) -> anyhow::Result<crate::search::ScopedOverview> {
+    let id = id.to_string();
+    state
+        .read_index(move |s| s.facet_overview_scoped(crate::search::FacetScope::Collection(&id)))
+        .await
+}
+
+/// [`collection`], given the collection's `overview` from the index, which
+/// its page reads once for the record and its browse aids both.
+pub(super) fn collection_record(
+    state: &AppState,
+    manifest: &Manifest,
+    id: &str,
+    overview: &crate::search::ScopedOverview,
 ) -> Option<CollectionRecord> {
     let c = manifest.collection_by_id(id)?;
+    let site_facet = overview.facets.iter().find(|g| g.field == "site");
     let origin = &state.origin;
     let members: Vec<&Wacz> = manifest.members_of(id).collect();
     let mut newest_first = members.clone();
@@ -430,6 +463,8 @@ pub(super) fn collection(
         capture_start,
         capture_end,
         status_counts: merged_status_counts(&members),
+        sites: site_facet.map(|g| g.buckets.clone()).unwrap_or_default(),
+        sites_capped: site_facet.is_some_and(|g| g.capped),
         created: c.created.clone(),
         created_by: c.created_by.as_ref().map(|s| custody_name(state, s)),
         drafted: drafted(state, c),

@@ -158,6 +158,9 @@ pub struct FacetGroup {
     /// Human label for the dimension (e.g. `Site`).
     pub label: String,
     pub buckets: Vec<FacetBucket>,
+    /// Whether the dimension has more values than `buckets` lists, which
+    /// holds only the busiest 50.
+    pub capped: bool,
 }
 
 /// One value within a facet dimension and how many results carry it.

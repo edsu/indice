@@ -153,8 +153,9 @@ impl Mcp {
     }
 
     #[tool(
-        description = "One collection's record: its description, its finding aid, and the \
-                       crawls it holds, with their dates and ids for get_crawl."
+        description = "One collection's record: its description, its finding aid, the sites \
+                       its pages are on, and the crawls it holds, with their dates and ids for \
+                       get_crawl."
     )]
     async fn get_collection(
         &self,
@@ -162,6 +163,8 @@ impl Mcp {
     ) -> Result<Json<CollectionRecord>, String> {
         let manifest = self.manifest()?;
         catalog::collection(&self.state, &manifest, &args.id)
+            .await
+            .map_err(|e| self.failed(e))?
             .map(Json)
             .ok_or_else(|| catalog::COLLECTION_NOT_FOUND.to_string())
     }

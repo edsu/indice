@@ -549,6 +549,7 @@ mod tests {
                     value: "climate.gov".into(),
                     count: 6649,
                 }],
+                capped: false,
             }],
             pages,
         }
