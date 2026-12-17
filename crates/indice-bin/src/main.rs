@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use indice_lib::http_range::FetchPolicy;
 use tracing_subscriber::field::RecordFields;
 use tracing_subscriber::fmt::{
     format::{DefaultFields, Format, FormatEvent, Writer},
@@ -103,7 +104,9 @@ enum Commands {
     Index {
         /// WACZ files or http(s) URLs to index. A local WACZ may live anywhere;
         /// it's filed into <home>/archive/<collection-slug>/. For several, glob
-        /// it. Provide at least one here or via --from-file.
+        /// it. A multi-WACZ collection.json (any file or URL ending in .json)
+        /// indexes every WACZ it lists, one crawl each. Provide at least one
+        /// here or via --from-file.
         paths: Vec<String>,
 
         /// Read more WACZ files/URLs from a text file, one per line (blank lines
@@ -791,6 +794,26 @@ fn read_source_list(src: &str) -> Result<Vec<String>> {
     Ok(parse_source_lines(&text))
 }
 
+/// Replace each multi-WACZ collection.json in `locations` with the WACZ
+/// locations it lists, in order, each paired with where it may be fetched
+/// from: a remote package's WACZs only from public addresses (see
+/// `multi_wacz::Base::fetch_policy`). Every other location is kept as given and
+/// unrestricted, since the operator typed it.
+fn expand_packages(locations: Vec<String>) -> Result<Vec<(String, FetchPolicy)>> {
+    let mut out = Vec::with_capacity(locations.len());
+    for location in locations {
+        if indice_lib::multi_wacz::is_package(&location) {
+            let package = indice_lib::multi_wacz::expand(&location)?;
+            let n = package.locations.len();
+            tracing::info!(source = %location, "collection.json lists {n} WACZs");
+            out.extend(package.locations.into_iter().map(|l| (l, package.fetch)));
+        } else {
+            out.push((location, FetchPolicy::Unrestricted));
+        }
+    }
+    Ok(out)
+}
+
 /// Parse a newline-delimited source list: trim each line, drop blank lines and
 /// `#` comments.
 fn parse_source_lines(text: &str) -> Vec<String> {
@@ -1057,6 +1080,7 @@ async fn run(cli: Cli) -> Result<()> {
                      \x20 indice index archive/site.wacz          index a local WACZ (must be in archive/)\n\
                      \x20 indice index archive/*.wacz             index several at once\n\
                      \x20 indice index https://ex.org/b.wacz      index a remote WACZ\n\
+                     \x20 indice index https://ex.org/c.json      index every WACZ a collection.json lists\n\
                      \x20 indice index --from-file urls.txt       index a list from a file\n\
                      \x20 cat urls.txt | indice index -f -        index a list from stdin\n\
                      \n\
@@ -1084,6 +1108,11 @@ async fn run(cli: Cli) -> Result<()> {
                 std::process::exit(2);
             };
 
+            // A collection.json stands for the WACZs it lists. Expanded after
+            // the usage checks, so a mistake there costs no fetch, and before
+            // the loop, so a bad package fails before anything is indexed.
+            let locations = expand_packages(locations)?;
+
             // A progress bar makes a slow streaming index (each remote page
             // record is a separate HTTP range request) visible. Shown only on an
             // interactive stderr and not under -v (see `show_bar` above).
@@ -1100,7 +1129,7 @@ async fn run(cli: Cli) -> Result<()> {
                 .progress(progress);
 
             let total = locations.len();
-            for (i, location) in locations.iter().enumerate() {
+            for (i, (location, fetch)) in locations.iter().enumerate() {
                 // No bar is active between WACZs (each begins/finishes its own),
                 // so this logs cleanly without colliding with the bar.
                 tracing::info!(
@@ -1108,7 +1137,9 @@ async fn run(cli: Cli) -> Result<()> {
                     progress = format!("{}/{}", i + 1, total),
                     "indexing"
                 );
-                let result = ingest.index_location(location, collection);
+                let result = ingest
+                    .fetch_policy(*fetch)
+                    .index_location(location, collection);
                 if let Err(e) = result {
                     // Clear any spinner/bar left up by an aborted WACZ before the
                     // error propagates.

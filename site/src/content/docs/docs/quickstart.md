@@ -58,6 +58,7 @@ A local WACZ can live anywhere, so `indice index path/to/foo.wacz --collection "
 ```sh
 indice index archive/my-archive.wacz --collection "My Web Archive"
 indice index https://example.org/site.wacz --collection "My Web Archive"
+indice index https://example.org/collection.json --collection "My Web Archive"
 ```
 
 To rebuild the index later from what you've already indexed, use [`indice reindex`](/docs/reference/cli/) instead of re-listing everything.
