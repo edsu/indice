@@ -1,6 +1,6 @@
 # Security
 
-indice is alpha software (0.7.0). There is no stable release, no supported
+indice is alpha software (0.8.0). There is no stable release, no supported
 release line, and no deployment I know of. Fixes land on `main`, and there is
 nothing behind it to backport them to.
 
@@ -17,22 +17,23 @@ the curator Markdown every visitor's browser renders, whose findings (memory
 held for every search, and two overflows) are fixed in 0.6.2. Those for
 request paths and headers and for the MCP endpoint found a replay path that
 made its request fail and a search that answered 500, fixed in 0.7.0. HTML
-text extraction, the page lists and thumbnail images are fuzzed too, and an
-image of a few kilobytes that decoded to over a gigabyte is fixed in 0.6.2.
-PDF text extraction is not fuzzed. OWASP ZAP has scanned a running 0.6.2
-server, passively and actively, as an anonymous visitor, a reader, a curator
-and an admin, with the stack in `security/zap/`. It found no injection or
-cross-site scripting, and server errors for a few requests, fixed in 0.6.3
-(see `security/zap/README.md`). A penetration test, run by the project with
-an AI assistant rather than an outside tester, attacked a server behind the
-shipped `Caddyfile`, and replay in Chrome, by hand. It found eight problems,
-none of them injection or cross-site scripting, all fixed in 0.6.4. A ninth,
-found since, is fixed in 0.6.5: a record that could not be fetched was logged
-with its whole presigned URL. The log, the stack and the attacks are in
-`security/pentest/`. `security/README.md` says what each part of this testing
-covered and what it did not. The rest of its testing is the test suite, which
-pins each guarantee in the threat model, CodeQL and a RustSec advisory check
-on every change, and AI-assisted review.
+text extraction, decoding compressed HTTP responses, the page lists and
+thumbnail images are fuzzed too, and an image of a few kilobytes that decoded
+to over a gigabyte is fixed in 0.6.2. PDF text extraction is not fuzzed.
+OWASP ZAP has scanned a running 0.6.2 server, passively and actively, as an
+anonymous visitor, a reader, a curator and an admin, with the stack in
+`security/zap/`. It found no injection or cross-site scripting, and server
+errors for a few requests, fixed in 0.6.3 (see `security/zap/README.md`). A
+penetration test, run by the project with an AI assistant rather than an
+outside tester, attacked a server behind the shipped `Caddyfile`, and replay
+in Chrome, by hand. It found eight problems, none of them injection or
+cross-site scripting, all fixed in 0.6.4. A ninth, found since, is fixed in
+0.6.5: a record that could not be fetched was logged with its whole presigned
+URL. The log, the stack and the attacks are in `security/pentest/`.
+`security/README.md` says what each part of this testing covered and what it
+did not. The rest of its testing is the test suite, which pins each guarantee
+in the threat model, CodeQL and a RustSec advisory check on every change, and
+AI-assisted review.
 
 ## Reporting
 
