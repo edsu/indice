@@ -90,9 +90,10 @@ pub(super) async fn collection_api(
         (Err(e), _) => api_error(e.status(), &e.body_text()),
         (_, Err(e)) => api_failure(e),
         (Ok(axum::extract::Path(id)), Ok(manifest)) => {
-            match super::catalog::collection(&state, &manifest, &id) {
-                Some(record) => Json(record).into_response(),
-                None => api_not_found(super::catalog::COLLECTION_NOT_FOUND),
+            match super::catalog::collection(&state, &manifest, &id).await {
+                Ok(Some(record)) => Json(record).into_response(),
+                Ok(None) => api_not_found(super::catalog::COLLECTION_NOT_FOUND),
+                Err(e) => api_failure(e),
             }
         }
     };

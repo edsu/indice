@@ -165,6 +165,12 @@ curl 'https://archive.example.org/api/collections/example-collection'
   "capture_start": "2021-04-17T15:55:39Z",
   "capture_end": "2026-06-09T21:34:16Z",
   "status_counts": { "200": 460, "301": 1 },
+  "sites": [
+    { "value": "github.com", "count": 9 },
+    { "value": "arcg.is", "count": 1 },
+    { "value": "arcgis.com", "count": 1 }
+  ],
+  "sites_capped": false,
   "created": "2026-12-01T20:27:11Z",
   "annotation_count": 0,
   "crawls": [
@@ -191,6 +197,7 @@ curl 'https://archive.example.org/api/collections/example-collection'
 - `finding_aid`: the curator's description, with any of `narrative` (Markdown), `curator`, `creator`, `dates`, `rights` and `subjects`.
 - `software`: every tool that produced one of its crawls, without repeats.
 - `status_counts`: how many captures got each HTTP status, summed across its crawls.
+- `sites`: the sites its pages are on, by registrable domain, so `www.epa.gov` and `archive.epa.gov` are both `epa.gov`, each with its count of indexed documents, busiest first. These are the counts of the page's Site facet and of [search's](#get-apisearch) `site` facet for `collection:<id>`. At most 50 are listed; `sites_capped` is `true` when the collection is on more.
 - `created`: when the collection was created; `created_by`: who created it, by display name.
 - `drafted`: present when a language model drafted part of the finding aid, with the `model`, the `service`, the `fields` it drafted, and `reviewed_by`, the display name of whoever last saved the finding aid.
 - `annotation_count`: how many [notes](/docs/guides/annotations/) the collection holds.
@@ -493,9 +500,9 @@ curl 'http://127.0.0.1:8080/api/search?q=climate+site:example.com&limit=5'
   ],
   "facets": [
     { "field": "collection", "label": "Collection",
-      "buckets": [ { "value": "example-collection", "count": 220 } ] },
+      "buckets": [ { "value": "example-collection", "count": 220 } ], "capped": false },
     { "field": "year", "label": "Year",
-      "buckets": [ { "value": "2025", "count": 129 } ] }
+      "buckets": [ { "value": "2025", "count": 129 } ], "capped": false }
   ]
 }
 ```
@@ -504,7 +511,7 @@ curl 'http://127.0.0.1:8080/api/search?q=climate+site:example.com&limit=5'
 
 - `total`: number of matching documents; `capped` is `true` when that count is approximate (very large result sets).
 - `results[]`: up to `limit` hits, each with: `doc_type` (media bucket, e.g. `html`, `pdf`, or `annotation` for a [note](/docs/guides/annotations/)), `url`, `domain`, `timestamp` (the capture time), `title`, `author` (set for annotation hits), `crawl_id` (8-char id) and `crawl_name`, `collection` (slug), `snippet` (a hit-highlighted excerpt, with `<mark>` around matches), `capture_count` (how many times this URL was captured, grouped into one result), `status` (the archived HTTP status), and `replay_url`, the address the search page links the result to: the capture in its crawl's replay, or for a note, its page in the collection's replay opened on the note. It is `null` for a URL replay can't open, such as one that isn't http(s), and for a crawl's own record (`doc_type` `collection`), which is not one capture.
-- `facets[]`: facet groups, each `{ field, label, buckets: [{ value, count }] }`, matching the sidebar on the search page.
+- `facets[]`: facet groups, each `{ field, label, buckets: [{ value, count }], capped }`, matching the sidebar on the search page. A group lists its 50 busiest values at most, and `capped` is `true` when it has more.
 
 ## `GET /api/annotations`
 

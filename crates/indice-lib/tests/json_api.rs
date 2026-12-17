@@ -442,6 +442,39 @@ async fn a_collection_answers_with_its_record_and_crawls() {
     assert!(!has_null(&json), "{json}");
 }
 
+/// A collection's sites are the search page's Site facet for it: one bucket
+/// per registrable domain, busiest first.
+#[tokio::test]
+async fn a_collection_lists_its_sites_as_search_counts_them() {
+    let (tmp, coll) = home_with_collection();
+    let (_, json, _) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/collections/{coll}"),
+    )
+    .await;
+    let (_, search, _) = get_json(
+        public_router(tmp.path()),
+        &format!("/api/search?q=collection:{coll}"),
+    )
+    .await;
+    let facet = search["facets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["field"] == "site")
+        .unwrap();
+    assert_eq!(json["sites"], facet["buckets"], "{json}");
+    let sites: Vec<&str> = json["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["value"].as_str().unwrap())
+        .collect();
+    assert!(sites.contains(&"arcgis.com"), "{sites:?}");
+    assert!(sites.contains(&"github.com"), "{sites:?}");
+    assert_eq!(json["sites_capped"], false);
+}
+
 #[tokio::test]
 async fn a_collection_names_its_creator_never_their_identity() {
     let (tmp, coll) = home_with_collection();

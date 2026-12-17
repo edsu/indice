@@ -790,6 +790,16 @@ crawl-scoped links use a `crawl:<id>` filter - a short alias rewritten to the `c
 field before parsing. Since the id is opaque, the search page resolves it to the crawl's
 name for the active-filter chip.
 
+Each facet lists at most its 50 busiest values (`FACET_SIZE`), and its group's `capped`
+says when there are more, so a client never takes a cut list for the whole. The index is
+asked for one more bucket than is listed, because a crawl's own record, and a page whose
+URL has no registrable domain, store an empty value, which would otherwise take one of the
+50 places and push a real value out; the empty bucket is dropped (pinned by
+`a_facet_listing_every_value_is_not_capped` and
+`a_facet_with_more_values_than_it_lists_says_so`). A collection's record carries its Site
+facet as `sites` and `sites_capped`, read with the same scoped aggregation its page uses,
+once per page view (`a_collection_lists_its_sites_as_search_counts_them`).
+
 Queries go through Tantivy's `QueryParser`, configured in `search_faceted`:
 
 - **Default fields** are `title`, `headings`, `body`, `description`, and `url_tokens`, so a bare word matches any of them. Other fields are reachable with explicit `field:` syntax (`title:climate`, `domain:example.com`).

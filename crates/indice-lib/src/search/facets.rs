@@ -81,11 +81,16 @@ pub fn filter_label(field: &str) -> &'static str {
         .unwrap_or("Filter")
 }
 
-/// Max buckets requested per facet dimension. A dimension with more distinct
-/// values (e.g. many hosts under `domain`) is silently truncated to its top
-/// `FACET_SIZE` by count — the sidebar shows only the busiest values, and the
-/// terms result's `sum_other_doc_count` (the rest) is discarded.
-const FACET_SIZE: u32 = 50;
+/// Max buckets listed per facet dimension. A dimension with more distinct
+/// values (e.g. many sites) is cut to its top `FACET_SIZE` by count, and its
+/// group says so (`FacetGroup::capped`).
+const FACET_SIZE: usize = 50;
+
+/// Buckets asked of the index per dimension: one more than are listed, since
+/// a crawl's own record (`index_collection`), and a page whose URL has no
+/// site, store an empty value, which is no value to list but would otherwise
+/// take one of the `FACET_SIZE` places and push a real one out.
+const FACET_REQUEST: usize = FACET_SIZE + 1;
 
 /// Max month buckets for the timeline (~10 years). The most recent months with
 /// captures are kept, not the busiest, so every month inside the span drawn is
@@ -101,7 +106,7 @@ pub(super) fn facet_aggregations() -> Aggregations {
     for (field, _label) in FACET_DIMENSIONS {
         req.insert(
             field.to_string(),
-            serde_json::json!({ "terms": { "field": field, "size": FACET_SIZE } }),
+            serde_json::json!({ "terms": { "field": field, "size": FACET_REQUEST } }),
         );
     }
     req.insert(
@@ -153,7 +158,7 @@ pub(super) fn facets_from_aggregations(value: &serde_json::Value) -> Vec<FacetGr
         else {
             continue;
         };
-        let items: Vec<FacetBucket> = buckets
+        let mut items: Vec<FacetBucket> = buckets
             .iter()
             .filter_map(|b| {
                 let count = b.get("doc_count")?.as_u64()?;
@@ -166,11 +171,23 @@ pub(super) fn facets_from_aggregations(value: &serde_json::Value) -> Vec<FacetGr
                 (!value.is_empty()).then_some(FacetBucket { value, count })
             })
             .collect();
+        // Values the index left out of its `FACET_REQUEST` (documents with no
+        // value at all aren't counted) mean more than `FACET_SIZE` real ones,
+        // since at most one of those it gave was empty. So does more than
+        // `FACET_SIZE` once the empty one is dropped.
+        let left_out = value
+            .get(field)
+            .and_then(|d| d.get("sum_other_doc_count"))
+            .and_then(|n| n.as_u64())
+            .is_some_and(|n| n > 0);
+        let capped = left_out || items.len() > FACET_SIZE;
+        items.truncate(FACET_SIZE);
         if !items.is_empty() {
             groups.push(FacetGroup {
                 field: field.to_string(),
                 label: label.to_string(),
                 buckets: items,
+                capped,
             });
         }
     }

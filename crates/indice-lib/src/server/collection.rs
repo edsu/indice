@@ -29,8 +29,13 @@ pub(super) async fn collection_page(
     };
     // Everything the page shows comes from the record
     // `/api/collections/{id}` serves, so the two agree; the page adds
-    // formatting, translation, and the index's browse aids.
-    let Some(record) = super::catalog::collection(&state, &manifest, &id) else {
+    // formatting, translation, and the index's browse aids. The index is read
+    // once for the record's sites and the page's facets and timeline, and a
+    // failed read leaves those out rather than failing the page.
+    let overview = super::catalog::collection_overview(&state, &id)
+        .await
+        .unwrap_or_default();
+    let Some(record) = super::catalog::collection_record(&state, &manifest, &id, &overview) else {
         return not_found(&l10n, "error-collection-not-found");
     };
     let local = |url: &str| on_site(&state, url);
@@ -100,13 +105,6 @@ pub(super) async fn collection_page(
 
     // Scoped facet overview: what's *in* this collection, each value a search
     // scoped to it. Turns the page into a faceted entry point, not just a list.
-    let scope_id = id.clone();
-    let overview = state
-        .read_index(move |s| {
-            s.facet_overview_scoped(crate::search::FacetScope::Collection(&scope_id))
-        })
-        .await
-        .unwrap_or_default();
     let facets = scoped_facet_sections(l10n, &overview.facets, &format!("collection:{id}"));
 
     // Deaccession is an admin act; don't offer a curator a button that 403s.

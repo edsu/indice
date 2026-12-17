@@ -254,7 +254,7 @@ async fn search_api_keeps_its_fields() {
         ]
     );
     let group = &json["facets"][0];
-    assert_eq!(keys(group), ["buckets", "field", "label"]);
+    assert_eq!(keys(group), ["buckets", "capped", "field", "label"]);
     assert_eq!(keys(&group["buckets"][0]), ["count", "value"]);
 }
 

@@ -1858,3 +1858,55 @@ fn page_urls_at_reads_one_crawl_at_one_second() {
     assert_eq!(urls, ["https://ex.test/a", "https://ex.test/b"]);
     assert!(idx.page_urls_at("c3", "20240101000000").unwrap().is_empty());
 }
+
+/// A collection whose pages are on `sites` distinct sites, split across two
+/// segments, plus the collection's own record, which has no site.
+fn index_with_sites(sites: usize) -> (TempDir, SearchIndex) {
+    let tmp = TempDir::new().unwrap();
+    let mut idx = SearchIndex::open(tmp.path()).unwrap();
+    idx.disable_auto_merge(); // each commit -> its own segment
+    for i in 0..sites {
+        idx.index_page(&Page {
+            url: &format!("https://site{i}.org/"),
+            body: "a page",
+            crawl_id: "c1",
+            collection: "coll",
+            ..Default::default()
+        })
+        .unwrap();
+        if i == sites / 2 {
+            idx.commit().unwrap();
+        }
+    }
+    idx.index_collection("c1", "C", "coll", "the crawl")
+        .unwrap();
+    idx.commit().unwrap();
+    (tmp, idx)
+}
+
+fn site_facet(idx: &SearchIndex) -> FacetGroup {
+    idx.facet_overview_scoped(FacetScope::Collection("coll"))
+        .unwrap()
+        .facets
+        .into_iter()
+        .find(|g| g.field == "site")
+        .unwrap()
+}
+
+#[test]
+fn a_facet_with_more_values_than_it_lists_says_so() {
+    let (_tmp, idx) = index_with_sites(51);
+    let sites = site_facet(&idx);
+    assert_eq!(sites.buckets.len(), 50);
+    assert!(sites.capped);
+}
+
+/// The record with no site is no value left out: a facet that lists every
+/// site is not capped.
+#[test]
+fn a_facet_listing_every_value_is_not_capped() {
+    let (_tmp, idx) = index_with_sites(50);
+    let sites = site_facet(&idx);
+    assert_eq!(sites.buckets.len(), 50);
+    assert!(!sites.capped);
+}
