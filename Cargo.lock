@@ -1605,6 +1605,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "brotli",
+ "brotli-decompressor",
  "flate2",
  "fluent-bundle",
  "fluent-langneg",

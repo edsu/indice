@@ -629,6 +629,25 @@ only who may frame it.
   is not parsed. `pages.rs::a_pdf_past_the_extract_limit_is_indexed_by_name_unread`,
   `pages.rs::text_past_the_extract_limit_is_not_read`,
   `integration.rs::text_past_max_extract_mb_is_not_indexed`
+- A response recorded as it was sent, compressed (`Content-Encoding` gzip,
+  deflate or br), is read for text decoded (`http_body::decode`), as a browser
+  reads it, and so is one framed `chunked`, though only when its body starts
+  with a chunk-size line: a crawler may unframe the body and keep the header.
+  No more than `index.max_extract_mb` is inflated, which the limit on a PDF
+  counts too, and never more than `index.max_member_mb`, so "no limit" on text
+  is not no limit on memory. A body that inflates past `SMALL_RECORD` takes the
+  large-record lock first, as a record that large as stored does. A body that
+  won't decode, as one a crawler decoded but kept the header of, is read as it
+  was before its `Content-Encoding` and named in a warning.
+  `http_body::tests::no_more_than_the_limit_is_inflated`,
+  `http_body::tests::a_body_marked_chunked_that_is_not_is_left_framed_as_it_is`,
+  `http_body::tests::a_body_that_cannot_be_decoded_falls_back_unframed`,
+  `pages.rs::a_compressed_body_inflates_no_further_than_the_record_limit`,
+  `pages.rs::a_body_inflating_past_a_small_record_waits_its_turn`,
+  `pages.rs::a_compressed_page_is_read_as_its_text`,
+  `pages.rs::a_page_its_header_wrongly_calls_compressed_is_read_as_stored`,
+  `pages.rs::a_compressed_pdf_past_the_limit_once_inflated_is_unread`,
+  `integration.rs::compressed_pages_are_indexed_as_their_text`
 - HTML is read without building its tree, and reading stops past 512 elements
   held open at once (`search::MAX_OPEN`), which bounds both the memory a page
   can make the parser hold and the time it spends looking through them.
