@@ -999,10 +999,16 @@ fn build_routers(
 
     // Forward-auth: reject any management request that doesn't carry the
     // trusted proxy's shared secret + a non-empty identity header. Layered
-    // outermost so it runs before a body is read (e.g. a large upload).
+    // outermost so it runs before a body is read (e.g. a large upload): a
+    // handler reads the body, and this wraps each route's handler.
+    //
+    // `route_layer`, not `layer`: `layer` also wraps the router's fallback, and
+    // once this router is merged into the app that fallback answers every path
+    // with no route, so a mistyped URL got this 403 instead of a 404
+    // (an_unknown_path_is_not_found_under_forward_auth).
     if let Some(fa) = config.access.forward_auth().cloned() {
         let guard = Arc::new(fa);
-        manage_routes = manage_routes.layer(axum::middleware::from_fn(
+        manage_routes = manage_routes.route_layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let guard = guard.clone();
                 async move { forward_auth(&guard, req, next).await }

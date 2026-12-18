@@ -469,6 +469,43 @@ async fn forward_auth_gates_management_routes() {
     server.abort();
 }
 
+/// Forward-auth gates the management routes, not every path the server lacks:
+/// a mistyped URL is a 404 to anyone, so a missing page never reads as an
+/// authentication failure in a client or a log.
+#[tokio::test]
+async fn an_unknown_path_is_not_found_under_forward_auth() {
+    let tmp = home_with_roster();
+    let cfg = indice_lib::server::ServerConfig::new(indice_lib::server::Access::proxy(
+        "x-forwarded-email",
+        "s3cret",
+    ));
+    let (base, server) = serve(tmp.path().to_path_buf(), cfg).await;
+    let unknown = format!("{base}/no-such-page");
+
+    let (status, _) = get(unknown.clone()).await;
+    assert_eq!(status, 404, "an unknown path without proxy headers");
+
+    let (status, _) = get_with_headers(
+        unknown.clone(),
+        vec![
+            ("x-indice-auth-secret", "s3cret"),
+            ("x-forwarded-email", "alice@x.edu"),
+        ],
+    )
+    .await;
+    assert_eq!(status, 404, "an unknown path with proxy headers");
+
+    // An unknown path under /manage/ is no route either.
+    let (status, _) = get(format!("{base}/manage/no-such-page")).await;
+    assert_eq!(status, 404, "an unknown /manage/ path");
+
+    // The management routes themselves are still gated.
+    let (status, _) = get(format!("{base}/manage/add")).await;
+    assert_eq!(status, 403, "a management route without proxy headers");
+
+    server.abort();
+}
+
 /// Two copies of the identity header, or of the secret, make the caller
 /// anonymous. A proxy that adds its header after the client's would otherwise
 /// hand indice the client's copy first.
