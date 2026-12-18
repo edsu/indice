@@ -1,0 +1,81 @@
+name: Homebrew tap
+
+# Point the edsu/homebrew-indice formula at a published release. `release.yml`
+# calls this after it publishes a final release; run it by hand (Actions →
+# Homebrew tap → Run workflow) to redo a tag whose update failed or predates
+# this workflow.
+#
+# Without it, a forgotten tap update fails nothing: `brew upgrade indice` just
+# keeps installing the previous version. So a missing key fails the job rather
+# than skipping it, and a re-run that finds the formula already current passes.
+#
+# The tap is pushed with a deploy key (secret HOMEBREW_TAP_DEPLOY_KEY) that can
+# write to that one repository and nothing else; GITHUB_TOKEN can only write to
+# this one. Setup is in RELEASING.md.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      HOMEBREW_TAP_DEPLOY_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.8.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read # download the release's checksum files
+
+jobs:
+  formula:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # A prerelease never reaches the tap, as it never gets :latest. The check
+      # also keeps a hand-typed tag to a shape safe to put in a commit message.
+      - name: A final release tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a final release tag like v1.2.3"
+            exit 1
+          fi
+      - name: The deploy key is set
+        env:
+          KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::secret HOMEBREW_TAP_DEPLOY_KEY is not set (see RELEASING.md)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          path: indice
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: edsu/homebrew-indice
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - name: Generate the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: indice/scripts/homebrew-formula.sh "$TAG" > tap/Formula/indice.rb
+      - name: Commit and push
+        working-directory: tap
+        run: |
+          if git diff --quiet; then
+            echo "Formula/indice.rb is already at $TAG"
+            exit 0
+          fi
+          git diff
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "indice ${TAG#v}"
+          git push

@@ -27,8 +27,9 @@ alongside the one the workflow makes.
      (arm64/x86_64), Windows (x86_64) — and attach each archive plus a
      `.sha256`,
    - build and push the multi-arch container image to `ghcr.io/edsu/indice`
-     (`:X.Y.Z`, plus `:latest` for a final release),
-   - and, only after every build succeeds, flip the release to **published**.
+     (`:vX.Y.Z`, plus `:latest` for a final release),
+   - only after every build succeeds, flip the release to **published**,
+   - and, for a final release, point the Homebrew formula at it (below).
 
 If any build fails the release stays a draft — delete it, fix, and re-tag (delete
 the tag first: `git push origin :vX.Y.Z`).
@@ -36,19 +37,38 @@ the tag first: `git push origin :vX.Y.Z`).
 ## Prereleases
 
 Tag with a pre-release suffix (e.g. `vX.Y.Z-rc1`): the image is published as
-`:X.Y.Z-rc1` but **not** `:latest`.
+`:vX.Y.Z-rc1` but **not** `:latest`, and the Homebrew formula is left alone.
 
-## After a final release: update the Homebrew tap
+## The Homebrew tap
 
-Regenerate the formula from the new release's checksums and commit it to the
-[`edsu/homebrew-indice`](https://github.com/edsu/homebrew-indice) tap:
+After a final release is published, the [`Homebrew tap` workflow](.github/workflows/homebrew.yml)
+regenerates `Formula/indice.rb` in the
+[`edsu/homebrew-indice`](https://github.com/edsu/homebrew-indice) tap with
+`scripts/homebrew-formula.sh`, which reads the release's `.sha256` files, then
+commits `indice X.Y.Z` and pushes. `brew upgrade indice` then picks up the new
+version. If the formula is already current, the job passes without a commit.
+
+If the job fails, fix the cause and run it again from the Actions tab
+(**Homebrew tap → Run workflow**, with the tag), or update the tap by hand:
 
 ```sh
 scripts/homebrew-formula.sh vX.Y.Z > ../homebrew-indice/Formula/indice.rb
 cd ../homebrew-indice && git commit -am "indice X.Y.Z" && git push
 ```
 
-The script (first-party `gh` + shell) downloads the release's `.sha256` files and
-emits the per-platform formula. Optionally verify before pushing with
-`brew audit --tap edsu/indice indice` and `brew install edsu/indice/indice`.
-Then `brew upgrade indice` picks up the new version.
+Optionally check the result with `brew audit --tap edsu/indice indice` and
+`brew install edsu/indice/indice`.
+
+### Setting up the deploy key
+
+The job pushes with an SSH deploy key that can write to the tap and nothing
+else, kept in this repository's `HOMEBREW_TAP_DEPLOY_KEY` secret. Without it the
+job fails, so a release never leaves the tap behind unnoticed. To create or
+replace it:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "indice release workflow" -f tap-key
+gh repo deploy-key add tap-key.pub --repo edsu/homebrew-indice --allow-write --title "indice release workflow"
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo edsu/indice < tap-key
+rm tap-key tap-key.pub
+```
