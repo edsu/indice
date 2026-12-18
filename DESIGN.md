@@ -626,7 +626,13 @@ only who may frame it.
 - A record of a few MiB is read, and its text extracted, alone.
   `pages.rs::a_multi_megabyte_record_is_read_alone`
 - No more than `index.max_extract_mb` of a page is read for text, and a larger PDF
-  is not parsed. `pages.rs::a_pdf_past_the_extract_limit_is_indexed_by_name_unread`,
+  is not parsed. A PDF whose record the CDX already shows is longer than that,
+  with `PDF_RECORD_HEADROOM` for its headers and gzip's overhead, is not fetched
+  either: it is indexed by its file name from the CDX, since fetching it would
+  only hold it in memory to throw it away.
+  `pages.rs::a_pdf_longer_than_the_extract_limit_is_indexed_by_name_unfetched`,
+  `pages.rs::a_record_within_the_headroom_or_not_a_pdf_is_still_fetched`,
+  `pages.rs::a_pdf_past_the_extract_limit_is_indexed_by_name_unread`,
   `pages.rs::text_past_the_extract_limit_is_not_read`,
   `integration.rs::text_past_max_extract_mb_is_not_indexed`
 - A response recorded as it was sent, compressed (`Content-Encoding` gzip,
@@ -1517,7 +1523,8 @@ no limit, 50 MiB of stray `</p>` 4,000 deep took 100 s, and 50 MiB of nested
 `<q>` 2 GB; under it the worst found is 8 s. A PDF's cost barely follows its size (a
 3.3 MB PDF peaked at 750 MB to extract, a 33 MB one at 107 MB). HTML and rendered
 text past the cap are not indexed; a PDF can't be read in part, so a larger one is
-indexed by its file name alone. Below the cap the body is indexed in full.
+indexed by its file name alone, and one the CDX already shows is larger is not
+fetched. Below the cap the body is indexed in full.
 
 A size cap cannot bound a PDF, though: an 8.3 MB CDC report peaked at 2.2 GB
 because one page draws a chart in 3.4 million path operators and `pdf-extract`
@@ -1531,7 +1538,9 @@ memory is the extraction's. On Linux it re-runs `/proc/self/exe`, the image
 actually running, so an upgrade that replaces the file under a running server
 does not change what its children run. The child sets `RLIMIT_AS` on itself to
 `index.pdf_memory_mb` (default 1024), passed as `--memory`: past it an
-allocation fails and Rust aborts. It sets it itself rather than the parent
+allocation fails and Rust aborts. It also sets `RLIMIT_CORE` to 0, on any Unix, so an abort
+leaves no core file the size of its memory behind
+(`pdf_child::tests::the_child_dumps_no_core`). It sets it itself rather than the parent
 setting it between fork and exec, because `pre_exec` makes std fork the whole
 server for each PDF where otherwise it uses `posix_spawn`. Everywhere a watchdog
 kills the child at `index.pdf_timeout_secs` (default 60); the child's exit
