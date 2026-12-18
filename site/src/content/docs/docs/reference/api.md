@@ -36,7 +36,7 @@ curl 'https://archive.example.org/api/'
 ```json
 {
   "name": "indice",
-  "indice_version": "0.8.0",
+  "indice_version": "0.8.1",
   "api_version": 1,
   "collection_count": 1,
   "crawl_count": 2,
