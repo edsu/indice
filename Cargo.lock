@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "indice"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "indice-lib"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "axum",
