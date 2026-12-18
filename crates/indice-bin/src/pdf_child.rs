@@ -35,6 +35,8 @@ const NOTHING: i32 = 3;
 /// makes std fork the whole server, every mapping of it, for each PDF, where
 /// otherwise it can use `posix_spawn`.
 pub fn serve(max_text: usize, memory: Option<u64>) -> Result<()> {
+    #[cfg(unix)]
+    no_core_dumps().context("turning off core dumps")?;
     #[cfg(target_os = "linux")]
     if let Some(bytes) = memory {
         limit_memory(bytes).context("setting the memory limit")?;
@@ -207,6 +209,24 @@ fn run(
     }))
 }
 
+/// Leave no core file when the process calling it dies. Past its memory limit
+/// the child aborts, and a core file would be as large as that limit, one for
+/// every PDF that stops, kept wherever the host's `core_pattern` puts them.
+/// The abort is expected, and the warning says which PDF it was.
+#[cfg(unix)]
+fn no_core_dumps() -> std::io::Result<()> {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `setrlimit` reads the struct it is given and nothing else.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Cap the address space of the process calling it. `RLIMIT_AS` rather than a
 /// resident-set limit because Linux enforces only this one: an allocation past
 /// it fails. It counts memory reserved as well as used, which for a single
@@ -274,6 +294,22 @@ mod tests {
             Extracted::Stopped("took longer than 200ms".into())
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A child aborted at its memory limit leaves no core file. Each would be
+    /// as large as the child's memory, one per PDF that stops, written into
+    /// the server's filesystem with nothing to clear them away. This sets the
+    /// test process's own core limit, which only means it leaves none either.
+    #[test]
+    fn the_child_dumps_no_core() {
+        no_core_dumps().unwrap();
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        // SAFETY: `getrlimit` writes the struct it is given and nothing else.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) }, 0);
+        assert_eq!(limit.rlim_cur, 0);
     }
 
     #[test]

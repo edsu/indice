@@ -805,6 +805,14 @@ struct Run<'a> {
 /// percent of records, all PDFs in a crawl of mostly PDFs, wait their turn.
 const SMALL_RECORD: u64 = 2 * 1024 * 1024;
 
+/// How much longer than `index.max_extract_mb` a PDF's record may be in the
+/// CDX and still be fetched. The record holds the WARC and HTTP headers as well
+/// as the PDF, and gzip grows an incompressible body by about 0.03%, so a
+/// record a little past the limit may hold a PDF within it. 1 MiB covers both,
+/// up to a limit of a few GB. Past it the PDF is certainly too large to read,
+/// and [`fetch_raw_records`] indexes it by its file name without fetching it.
+const PDF_RECORD_HEADROOM: u64 = 1024 * 1024;
+
 /// The shared lock a worker takes for a large record, and its hold on it,
 /// kept until the worker's page is written or set aside.
 struct Gate<'a, 'g> {
@@ -839,6 +847,27 @@ fn fetch_raw_records<F: RangeFetch>(
     if len > limit {
         tracing::warn!(url = %c.url, "skipping a CDX record longer than the limit ({len} bytes)");
         return Ok(Vec::new());
+    }
+    // A PDF can't be read in part, so one whose record is already past the
+    // text limit would be fetched only to be thrown away, and held whole in
+    // memory meanwhile. Its file name is all it can be found by, and the CDX
+    // has that.
+    if c.mime.to_ascii_lowercase().contains("pdf")
+        && len > (extract as u64).saturating_add(PDF_RECORD_HEADROOM)
+    {
+        tracing::warn!(
+            url = c.url.as_str(),
+            bytes = len,
+            "PDF larger than index.max_extract_mb; indexed by its file name only"
+        );
+        let status = (c.status != 0).then_some(c.status);
+        return Ok(vec![pdf_record(
+            &c.url,
+            &c.timestamp,
+            status,
+            None,
+            String::new(),
+        )]);
     }
     // A record already large as fetched waits its turn before the fetch, not
     // after it: the bytes themselves are what would be held at once.
@@ -1272,20 +1301,13 @@ fn record_to_raw(
             let outcome = crate::pdf::extract(&record.payload, extract, pdf);
             pdf_body(uri, record.payload.len(), outcome)?
         };
-        return Some(RawRecord::Html {
-            url: uri.to_string(),
-            timestamp: record.timestamp.clone(),
-            title: pdf_title_from_url(uri),
+        return Some(pdf_record(
+            uri,
+            &record.timestamp,
+            record.http_status,
+            last_modified_year(&record.http_headers),
             body,
-            description: String::new(),
-            headings: String::new(),
-            keywords: String::new(),
-            author: String::new(),
-            media_type: "pdf".to_string(),
-            lang: String::new(),
-            status: record.http_status,
-            modified_year: last_modified_year(&record.http_headers),
-        });
+        ));
     }
 
     if !mime.contains("html") || record.payload.is_empty() {
@@ -1326,6 +1348,30 @@ pub(super) fn last_modified_year(headers: &[(String, String)]) -> Option<u64> {
         time::OffsetDateTime::parse(value.trim(), &time::format_description::well_known::Rfc2822)
             .ok()?;
     u64::try_from(dt.year()).ok()
+}
+
+/// A PDF's search document: its text as `body`, titled by its file name.
+fn pdf_record(
+    url: &str,
+    timestamp: &str,
+    status: Option<u16>,
+    modified_year: Option<u64>,
+    body: String,
+) -> RawRecord {
+    RawRecord::Html {
+        url: url.to_string(),
+        timestamp: timestamp.to_string(),
+        title: pdf_title_from_url(url),
+        body,
+        description: String::new(),
+        headings: String::new(),
+        keywords: String::new(),
+        author: String::new(),
+        media_type: "pdf".to_string(),
+        lang: String::new(),
+        status,
+        modified_year,
+    }
 }
 
 /// Derive a page title for a PDF from the last path segment of its URL
@@ -1403,6 +1449,110 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A PDF whose record is already longer than the text limit is indexed by
+    /// its file name from the CDX alone. A PDF can't be read in part, so
+    /// fetching it would only hold it in memory to throw it away: a crawl's
+    /// 475 MB PDFs took an import past its memory limit that way.
+    #[test]
+    fn a_pdf_longer_than_the_extract_limit_is_indexed_by_name_unfetched() {
+        let starts = HashMap::from([("w.warc.gz".to_string(), 0)]);
+        let c = crate::wacz::CdxjRecord {
+            url: "https://ex.test/docs/big.pdf?v=2".into(),
+            timestamp: "20130321120000".into(),
+            mime: "Application/PDF".into(),
+            status: 200,
+            filename: "w.warc.gz".into(),
+            offset: 0,
+            length: 60 * 1024 * 1024,
+        };
+        let lock = Mutex::new(());
+        let mut held = None;
+        let gate = Gate {
+            lock: &lock,
+            held: &mut held,
+        };
+        let records = fetch_raw_records(
+            &NoFetch,
+            &starts,
+            &c,
+            1024 * 1024 * 1024,
+            50 * 1024 * 1024,
+            &PDF,
+            gate,
+        )
+        .unwrap();
+        let [RawRecord::Html {
+            url,
+            timestamp,
+            title,
+            body,
+            media_type,
+            status,
+            ..
+        }] = records.as_slice()
+        else {
+            panic!("one PDF record");
+        };
+        assert_eq!(url, "https://ex.test/docs/big.pdf?v=2");
+        assert_eq!(timestamp, "20130321120000");
+        assert_eq!(title, "big.pdf");
+        assert_eq!(body, "", "no text: it was never read");
+        assert_eq!(media_type, "pdf");
+        assert_eq!(*status, Some(200));
+    }
+
+    /// A fetch that notes it was called, then fails.
+    #[derive(Clone, Default)]
+    struct NotedFetch(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl RangeFetch for NotedFetch {
+        fn total_len(&self) -> u64 {
+            u64::MAX
+        }
+        fn fetch(&self, _: u64, _: u64) -> std::io::Result<Vec<u8>> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(std::io::Error::other("noted"))
+        }
+    }
+
+    /// The record holds the WARC and HTTP headers as well as the PDF, and
+    /// gzip can grow an incompressible PDF slightly, so a record a little
+    /// longer than the limit may hold a PDF within it, and is still read; so
+    /// is any record that isn't a PDF, which is read in part.
+    #[test]
+    fn a_record_within_the_headroom_or_not_a_pdf_is_still_fetched() {
+        let starts = HashMap::from([("w.warc.gz".to_string(), 0)]);
+        let extract = 50 * 1024 * 1024;
+        for (mime, length) in [
+            ("application/pdf", extract as u64 + PDF_RECORD_HEADROOM),
+            ("text/html", extract as u64 * 2),
+        ] {
+            let c = crate::wacz::CdxjRecord {
+                url: "https://ex.test/a".into(),
+                timestamp: String::new(),
+                mime: mime.into(),
+                status: 200,
+                filename: "w.warc.gz".into(),
+                offset: 0,
+                length,
+            };
+            let lock = Mutex::new(());
+            let mut held = None;
+            let gate = Gate {
+                lock: &lock,
+                held: &mut held,
+            };
+            let fetch = NotedFetch::default();
+            let records =
+                fetch_raw_records(&fetch, &starts, &c, 1024 * 1024 * 1024, extract, &PDF, gate)
+                    .unwrap();
+            assert!(records.is_empty(), "{mime}: the fetch failed");
+            assert!(
+                fetch.0.load(std::sync::atomic::Ordering::SeqCst),
+                "{mime} of {length} bytes is fetched"
+            );
+        }
     }
 
     #[test]

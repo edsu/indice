@@ -19,8 +19,9 @@ gag = { workspace = true }
 indicatif = { workspace = true }
 tempfile = "3"
 
-# `setrlimit`, for the memory limit on a PDF extraction child (pdf_child.rs).
-[target.'cfg(target_os = "linux")'.dependencies]
+# `setrlimit`, for the limits on a PDF extraction child (pdf_child.rs): its
+# memory on Linux, and no core file on any Unix.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
