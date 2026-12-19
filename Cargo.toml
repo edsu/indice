@@ -28,7 +28,7 @@ rmcp = { version = "3.13", default-features = false, features = ["server", "macr
 schemars = "1"
 
 # HTML templating (compile-time, type-checked)
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 
 # Interface translations: Fluent catalogs (pure Rust, no ICU) and Accept-Language
 # negotiation. `cldr` adds likely-subtags matching so zh-TW finds a zh-Hant catalog.
