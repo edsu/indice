@@ -104,7 +104,7 @@ base64 = "0.23"
 flate2 = "1"
 # Brotli decoding only, pure Rust, for archived responses sent `br`. Already in
 # the tree through tower-http's compression.
-brotli-decompressor = "5"
+brotli-decompressor = "6"
 
 # Checksums
 sha2 = "0.11"
