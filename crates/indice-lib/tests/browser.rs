@@ -183,7 +183,46 @@ async fn drive_and_check(driver: &WebDriver, addr: SocketAddr, id: &str) -> Resu
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 
+    check_cover_follows_navigation(driver).await?;
     check_banner_tracks_navigation(driver).await
+}
+
+/// The cover comes back for each page the reader moves to, not only the first,
+/// and goes once that page has loaded. ReplayWeb.page's `rwp-page-loading` is
+/// dispatched by hand, where ReplayWeb.page dispatches it, as the banner check
+/// below does with `rwp-url-change`, so the check doesn't depend on clicking a
+/// link inside the replayed page.
+async fn check_cover_follows_navigation(driver: &WebDriver) -> Result<(), String> {
+    for (loading, want_shown) in [(true, true), (false, false)] {
+        enter_replay_frame(driver).await?;
+        driver
+            .execute(
+                "document.querySelector('replay-web-page').dispatchEvent(\
+                   new CustomEvent('rwp-page-loading', {detail: {loading: arguments[0]}}));",
+                vec![serde_json::json!(loading)],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        driver
+            .enter_default_frame()
+            .await
+            .map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loading_shown(driver).await? != want_shown {
+            if Instant::now() > deadline {
+                return Err(format!(
+                    "after rwp-page-loading {{loading: {loading}}} the cover was {}",
+                    if want_shown {
+                        "not shown"
+                    } else {
+                        "still shown"
+                    }
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the viewer is showing its notice that the page is loading.
@@ -805,26 +844,40 @@ fn hostile_wacz(dir: &Path) -> std::path::PathBuf {
 
 /// A one-page WACZ serving `page` at `https://hostile.example/`.
 fn wacz_of_page(dir: &Path, page: &str) -> std::path::PathBuf {
-    let body = page.as_bytes();
-    let mut http = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
-        body.len()
+    wacz_of_records(
+        dir,
+        &[("https://hostile.example/", "text/html; charset=utf-8", page)],
     )
-    .into_bytes();
-    http.extend_from_slice(body);
-    let mut warc = format!(
-        "WARC/1.0\r\n\
-         WARC-Type: response\r\n\
-         WARC-Record-ID: <urn:uuid:6f1c2a52-3d0e-4c39-9a51-2f4b8a7c0d11>\r\n\
-         WARC-Date: 2026-01-01T00:00:00Z\r\n\
-         WARC-Target-URI: https://hostile.example/\r\n\
-         Content-Type: application/http; msgtype=response\r\n\
-         Content-Length: {}\r\n\r\n",
-        http.len()
-    )
-    .into_bytes();
-    warc.extend_from_slice(&http);
-    warc.extend_from_slice(b"\r\n\r\n");
+}
+
+/// A WACZ of one 200 response per `(url, content type, body)`, all captured at
+/// 2026-01-01.
+fn wacz_of_records(dir: &Path, records: &[(&str, &str, &str)]) -> std::path::PathBuf {
+    let mut warc = Vec::new();
+    for (i, (url, content_type, body)) in records.iter().enumerate() {
+        let body = body.as_bytes();
+        let mut http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        http.extend_from_slice(body);
+        warc.extend_from_slice(
+            format!(
+                "WARC/1.0\r\n\
+                 WARC-Type: response\r\n\
+                 WARC-Record-ID: <urn:uuid:6f1c2a52-3d0e-4c39-9a51-2f4b8a7c{i:04x}>\r\n\
+                 WARC-Date: 2026-01-01T00:00:00Z\r\n\
+                 WARC-Target-URI: {url}\r\n\
+                 Content-Type: application/http; msgtype=response\r\n\
+                 Content-Length: {}\r\n\r\n",
+                http.len()
+            )
+            .as_bytes(),
+        );
+        warc.extend_from_slice(&http);
+        warc.extend_from_slice(b"\r\n\r\n");
+    }
     let warc_path = dir.join("hostile.warc");
     std::fs::write(&warc_path, warc).unwrap();
     indice_lib::wacz_build::build_wacz(
@@ -1092,6 +1145,280 @@ async fn a_hostile_capture_cannot_read_reach_or_steer_the_viewer() {
         "the viewer was steered off the crawl: {both}"
     );
     assert_eq!(v["alive"], true, "{both}");
+}
+
+/// An archived page that keeps telling the viewer it is loading is uncovered
+/// once the time limit has passed, and stays uncovered.
+///
+/// The page sends the frame agent's own `loading` message every five seconds
+/// and never `loaded`, which is also what a page that never finishes looks
+/// like. Meanwhile the cover hides the whole replay area, opaquely, and says
+/// the page is slow to load. Takes about two minutes, because the limit is 90
+/// seconds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn a_page_that_keeps_saying_loading_is_uncovered_after_the_time_limit() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let build = tempfile::TempDir::new().unwrap();
+    let wacz = wacz_of_page(build.path(), LOADING_FOREVER_PAGE);
+    indice_lib::index::index_path(&wacz, tmp.path(), None, "loading").unwrap();
+    let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+    let id = manifest.waczs[0].id.clone();
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect().await;
+    let result = check_cover_gives_up(&driver, addr, &id).await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
+}
+
+/// A capture that finds the replay frame, as `PROBING_PAGE` does, and from 3
+/// seconds after it loads sends the viewer `loading` every 5 seconds.
+const LOADING_FOREVER_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><title>Loading forever</title></head>
+<body><h1>Loading forever</h1>
+<script>
+(function () {
+  var host = null;
+  var w = window.__WB_top_frame || window;
+  for (var i = 0; i < 12; i++) {
+    try {
+      if (w.location.pathname === '/replay-frame') { host = w; break; }
+    } catch (e) { break; }
+    var p = null;
+    try { p = w.parent; } catch (e) { break; }
+    if (!p || p === w) break;
+    w = p;
+  }
+  if (!host) return;
+  var app = new URLSearchParams(host.location.search).get('parent');
+  function say() {
+    // Spelt in pieces, as in PROBING_PAGE, so wabac's rewriting of archived
+    // script leaves the call alone.
+    host.eval("parent['post' + 'Message']({indice: 'replay', type: 'loading'}, " + JSON.stringify(app) + ");");
+  }
+  setTimeout(function () { say(); setInterval(say, 5000); }, 3000);
+})();
+</script></body></html>"#;
+
+async fn check_cover_gives_up(
+    driver: &WebDriver,
+    addr: SocketAddr,
+    id: &str,
+) -> Result<(), String> {
+    let opened = Instant::now();
+    let url = format!("http://{addr}/crawl/{id}/20260101000000/https://hostile.example/");
+    driver.goto(&url).await.map_err(|e| e.to_string())?;
+
+    // Past the slow-load mark (8 s after the page's first `loading`).
+    tokio::time::sleep(Duration::from_secs(15).saturating_sub(opened.elapsed())).await;
+    let state = cover_state(driver).await?;
+    if state["shown"] != true {
+        return Err(format!(
+            "the cover was not shown while the page said loading: {state}"
+        ));
+    }
+    if state["cover"] != state["container"] {
+        return Err(format!("the cover does not fill the replay area: {state}"));
+    }
+    if state["opaque"] != true {
+        return Err(format!("the cover is not opaque: {state}"));
+    }
+    if !state["text"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("Still loading")
+    {
+        return Err(format!("the cover did not say the page is slow: {state}"));
+    }
+
+    // Given up 90 s after it was raised, though the page keeps saying loading.
+    let deadline = opened + Duration::from_secs(110);
+    while loading_shown(driver).await? {
+        if Instant::now() > deadline {
+            return Err("the cover was still shown after the time limit".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    // And the page's later messages don't raise it again.
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        if loading_shown(driver).await? {
+            return Err("the cover came back after it had given up".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Ok(())
+}
+
+/// The loading cover's state, from the viewer: whether it is shown, its box
+/// and the replay area's, whether its background is opaque, and its text.
+async fn cover_state(driver: &WebDriver) -> Result<serde_json::Value, String> {
+    let state = driver
+        .execute(
+            "const el = document.getElementById('replay-loading');
+             const box = (e) => { const r = e.getBoundingClientRect();
+               return [r.left, r.top, r.width, r.height].map(Math.round); };
+             const bg = getComputedStyle(el).backgroundColor;
+             const alpha = bg.startsWith('rgba') ? parseFloat(bg.split(',')[3]) : 1;
+             return JSON.stringify({
+               shown: !el.hidden,
+               cover: box(el),
+               container: box(document.getElementById('replay-container')),
+               opaque: bg !== 'transparent' && alpha === 1,
+               text: el.textContent.trim(),
+             });",
+            vec![],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(state.json().as_str().unwrap_or("null")).map_err(|e| e.to_string())
+}
+
+/// A page that isn't in the crawl is not left covered: ReplayWeb.page shows
+/// that it wasn't found, and the reader must see that, not a spinner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn a_page_not_in_the_crawl_is_not_covered() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, "missing").unwrap();
+    let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+    let id = manifest.waczs[0].id.clone();
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect().await;
+    let result = async {
+        let url = format!(
+            "http://{addr}/crawl/{id}/20260609213407/https://storymaps.arcgis.com/not-captured"
+        );
+        driver.goto(&url).await.map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while loading_shown(&driver).await? {
+            if Instant::now() > deadline {
+                return Err("a page that isn't in the crawl stayed covered".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(())
+    }
+    .await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
+}
+
+/// Following a link from an archived page to a capture that isn't HTML, here
+/// plain text, uncovers it once it has loaded. ReplayWeb.page never says such
+/// a page has finished, since only HTML gets its replay script, so the agent
+/// must see the new document itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn following_a_link_to_a_text_capture_uncovers_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let build = tempfile::TempDir::new().unwrap();
+    let wacz = wacz_of_records(
+        build.path(),
+        &[
+            (
+                "https://hostile.example/",
+                "text/html; charset=utf-8",
+                LINKS_TO_TEXT_PAGE,
+            ),
+            (
+                "https://hostile.example/notes.txt",
+                "text/plain",
+                "Plain notes body",
+            ),
+        ],
+    );
+    indice_lib::index::index_path(&wacz, tmp.path(), None, "text").unwrap();
+    let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+    let id = manifest.waczs[0].id.clone();
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect().await;
+    let result = async {
+        let url = format!("http://{addr}/crawl/{id}/20260101000000/https://hostile.example/");
+        driver.goto(&url).await.map_err(|e| e.to_string())?;
+        enter_replay_frame(&driver).await?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !deep_contains(&driver, "Plain notes body").await? {
+            if Instant::now() > deadline {
+                return Err("the linked text capture never replayed".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        driver
+            .enter_default_frame()
+            .await
+            .map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loading_shown(&driver).await? {
+            if Instant::now() > deadline {
+                return Err("the text capture stayed covered after it loaded".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(())
+    }
+    .await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
+}
+
+/// An archived page that, once loaded, follows its link to a text capture, as
+/// a reader clicking it would.
+const LINKS_TO_TEXT_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><title>Links to text</title></head>
+<body><h1>Links to text</h1><a id="go" href="https://hostile.example/notes.txt">notes</a>
+<script>
+window.addEventListener('load', function () {
+  setTimeout(function () { document.getElementById('go').click(); }, 2000);
+});
+</script></body></html>"#;
+
+/// A reader can uncover a page that is slow to load: once the cover says the
+/// page is slow, it offers to show the page, and doing so uncovers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn the_reader_can_show_a_page_that_is_slow_to_load() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let build = tempfile::TempDir::new().unwrap();
+    let wacz = wacz_of_page(build.path(), LOADING_FOREVER_PAGE);
+    indice_lib::index::index_path(&wacz, tmp.path(), None, "slow").unwrap();
+    let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+    let id = manifest.waczs[0].id.clone();
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect().await;
+    let result = async {
+        let opened = Instant::now();
+        let url = format!("http://{addr}/crawl/{id}/20260101000000/https://hostile.example/");
+        driver.goto(&url).await.map_err(|e| e.to_string())?;
+        // Past the slow-load mark of the cover the page's `loading` raised.
+        tokio::time::sleep(Duration::from_secs(15).saturating_sub(opened.elapsed())).await;
+        if !loading_shown(&driver).await? {
+            return Err("the cover was not shown while the page said loading".to_string());
+        }
+        let show = driver
+            .find(By::Id("replay-loading-show"))
+            .await
+            .map_err(|e| format!("the cover offers no way to show the page: {e}"))?;
+        if !show.is_displayed().await.map_err(|e| e.to_string())? {
+            return Err("the cover's show-the-page button is not displayed".to_string());
+        }
+        show.click().await.map_err(|e| e.to_string())?;
+        if loading_shown(&driver).await? {
+            return Err("showing the page left it covered".to_string());
+        }
+        Ok(())
+    }
+    .await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
 }
 
 /// A headless Chrome session, honouring `WEBDRIVER_URL` and `CHROME_BIN`.

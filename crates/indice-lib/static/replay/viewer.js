@@ -106,29 +106,61 @@
     window.dispatchEvent(new CustomEvent('indice-replay', { detail: d }));
   });
 
-  // Until the page in the frame has loaded, say so. ReplayWeb.page's own
-  // spinner goes as soon as the page's HTML arrives, but a page shows nothing
-  // until its stylesheets have loaded too, and in a large crawl finding them
-  // can take many seconds, which looked like a page that would never come.
-  // The frame's agent says when the page's document has loaded (only the
-  // first page's: by then the crawl's files are open, and later pages are
-  // quick). Its word is only a suggestion (above), and at worst hides this
-  // notice early. With no word at all, the notice gives up after two minutes
-  // rather than sit over the frame for good.
+  // While a page in the frame loads, cover the frame. ReplayWeb.page's own
+  // spinner goes as soon as the page's HTML arrives, but a page shows nothing,
+  // or a half-drawn page, until its stylesheets have loaded too, and in a
+  // large crawl finding them can take many seconds. The frame's agent says
+  // when a page starts loading (`loading`) and when its document has loaded
+  // (`loaded`); the first page is covered from the start.
+  //
+  // Those messages are only suggestions (above): archived script can send
+  // them too. Covering an archived page gives its script nothing it lacks,
+  // since it already draws everything in the frame, but a page that never
+  // reports `loaded` must not stay hidden. So the cover gives up after
+  // GIVE_UP_MS and then stays down for the rest of this visit. Its timers
+  // start only when it goes up: a `loading` while it is already up changes
+  // nothing, or a page repeating it would never reach the limit.
+  //
+  // A navigation can also start and never finish: a link to a download, or
+  // one the page's own "leave this page?" prompt cancels. So once the page is
+  // slow, the cover offers to show it, which uncovers it until the next page.
+  const SLOW_MS = 8000;
+  const GIVE_UP_MS = 90000;
   const loading = document.getElementById('replay-loading');
   const loadingText = document.getElementById('replay-loading-text');
-  const loadingTimers = [
-    setTimeout(function () {
-      loadingText.textContent = t('viewer-loading-slow');
-    }, 30000),
-    setTimeout(hideLoading, 120000),
-  ];
+  const loadingShow = document.getElementById('replay-loading-show');
+  loadingShow.textContent = t('viewer-loading-show');
+  loadingShow.addEventListener('click', hideLoading);
+  let loadingTimers = [];
+  let gaveUp = false;
+  function startLoadingTimers() {
+    loadingTimers = [
+      setTimeout(function () {
+        loadingText.textContent = t('viewer-loading-slow');
+        loadingShow.hidden = false;
+      }, SLOW_MS),
+      setTimeout(function () {
+        gaveUp = true;
+        hideLoading();
+      }, GIVE_UP_MS),
+    ];
+  }
+  function showLoading() {
+    if (gaveUp || !loading.hidden) return;
+    loadingText.textContent = t('viewer-loading');
+    loadingShow.hidden = true;
+    loading.hidden = false;
+    startLoadingTimers();
+  }
   function hideLoading() {
     loadingTimers.forEach(clearTimeout);
+    loadingTimers = [];
     loading.hidden = true;
   }
+  startLoadingTimers();
   window.addEventListener('indice-replay', function (e) {
-    if (e.detail.type === 'loaded') hideLoading();
+    if (e.detail.type === 'loading') showLoading();
+    else if (e.detail.type === 'loaded') hideLoading();
   });
 
   // The archived URL as the tail of this page's address, as the server

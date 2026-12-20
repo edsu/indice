@@ -577,6 +577,7 @@ viewer-notes = Notes
 viewer-notes-n = Notes ({ $total })
 viewer-loading = Loading the archived page…
 viewer-loading-slow = Still loading the archived page. Pages from large { -crawl-plural } can take a while.
+viewer-loading-show = Show the page
 viewer-frame-title = Archived page
 # The month is its name from the `month-` messages, so a language orders the date as it likes.
 viewer-captured = Captured { $day } { $month } { $year }
