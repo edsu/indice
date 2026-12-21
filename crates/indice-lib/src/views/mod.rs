@@ -352,6 +352,7 @@ pub(crate) const VIEWER_STRINGS: &[&str] = &[
     "viewer-notes-n",
     "viewer-loading",
     "viewer-loading-slow",
+    "viewer-loading-show",
     "viewer-frame-title",
     "viewer-captured",
     "viewer-captured-time",

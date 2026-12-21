@@ -531,6 +531,7 @@ viewer-notes = Note
 viewer-notes-n = Note ({ $total })
 viewer-loading = Caricamento della pagina archiviata…
 viewer-loading-slow = La pagina archiviata è ancora in caricamento. Le pagine delle { -crawl-plural } di grandi dimensioni possono richiedere tempo.
+viewer-loading-show = Mostra la pagina
 viewer-frame-title = Pagina archiviata
 viewer-captured = Acquisita il { $day } { $month } { $year }
 viewer-captured-time = Acquisita il { $day } { $month } { $year }, ore { $time } UTC

@@ -75,21 +75,19 @@ body { display: flex; flex-direction: column; font-family: var(--sans); }
 #replay-container { flex: 1 1 auto; position: relative; min-height: 0; min-width: 0; }
 #replay-frame { display: block; width: 100%; height: 100%; border: 0; }
 
-/* Shown over the frame until the page in it has loaded (viewer.js), which
-   for a page whose stylesheets are in a large crawl can take a while, with
-   nothing painted meanwhile. It takes no clicks, so it never blocks the
-   page, or a message from ReplayWeb.page, beneath it. */
+/* Covers the frame while a page loads (viewer.js), so a reader sees one
+   indicator and not ReplayWeb.page's own or a page half drawn without its
+   stylesheets. Opaque, and it takes clicks, since what is beneath it isn't
+   ready to be read; once the page is slow, its button uncovers the page. */
 #replay-loading {
-  position: absolute; top: 30%; left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: var(--s-3);
-  max-width: calc(100% - 2 * var(--s-4));
-  padding: var(--s-3) var(--s-4);
-  background: var(--page); border: 1px solid var(--rule); border-radius: var(--radius);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
-  color: var(--text-2); font-size: var(--t-sm);
-  pointer-events: none;
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  background: var(--page);
+  color: var(--text-2); font-size: var(--t-sm); text-align: center;
 }
-#replay-loading[hidden] { display: none; }
+#replay-loading[hidden], #replay-loading-show[hidden] { display: none; }
 #replay-loading .spinner {
   flex: none; width: 1rem; height: 1rem;
   border: 2px solid var(--rule); border-top-color: var(--read); border-radius: 50%;

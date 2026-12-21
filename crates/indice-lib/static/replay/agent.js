@@ -3,8 +3,9 @@
 // indice replay frame agent: the half of page annotations that has to touch
 // the replayed document. It runs in /replay-frame beside <replay-web-page>,
 // finds the replayed page's document, reports the curator's text selection,
-// the current URL and when the first page has loaded to the viewer, and draws
-// the highlights the viewer sends. It never talks to the API; the viewer does that.
+// the current URL and when each page starts and finishes loading to the
+// viewer, and draws the highlights the viewer sends. It never talks to the
+// API; the viewer does that.
 //
 // Why split: the replayed page's own JavaScript runs in this frame's origin.
 // Anything this agent can do, archived script can do too, including sending
@@ -284,27 +285,65 @@
   }
 
   // ── Loading ───────────────────────────────────────────────────────────────
-  // Tell the viewer once the page replay opened on has loaded, stylesheets and
-  // images included (its document's readyState is "complete" only after its
-  // load event), so it can stop saying the page is loading. Until then the
-  // page may show nothing at all. Only that first page: by the time the
-  // reader moves on, the crawl's files are open and the next page is quick.
+  // Tell the viewer when a page starts loading and when it has loaded, so it
+  // can cover the frame meanwhile. ReplayWeb.page says when a page starts
+  // (`rwp-page-loading` with `loading: true`) and when its HTML has arrived
+  // (`loading: false`), but a page paints nothing until its stylesheets have
+  // loaded too, which in a large crawl can take many seconds. So this polls
+  // until the replayed document's readyState is "complete", which comes only
+  // after its load event. From `loading: true` it waits for a document other
+  // than the one in place then, since the previous page's is still there and
+  // already complete. It can't simply wait for `loading: false`: ReplayWeb.page
+  // never sends that for a page reached by a link that isn't HTML (a PDF, plain
+  // text), which gets none of its replay script. After `loading: false` any
+  // complete document will do. The first page is polled for from the start,
+  // since it may begin before this listens.
   // Polled, because the document is ReplayWeb.page's to replace, and only
   // until it has loaded, so a long read of the page doesn't pay for the walk.
-  function watchFirstLoad() {
-    const timer = window.setInterval(() => {
+  /** @type {number|null} */
+  let loadPoll = null;
+  function stopLoadPoll() {
+    if (loadPoll !== null) window.clearInterval(loadPoll);
+    loadPoll = null;
+  }
+  /** @param {Document|null} previous a document that doesn't count */
+  function pollUntilLoaded(previous) {
+    stopLoadPoll();
+    loadPoll = window.setInterval(() => {
       const doc = findReplayDoc(document, 0);
-      if (doc && doc.readyState === "complete") {
-        window.clearInterval(timer);
+      if (doc && doc !== previous && doc.readyState === "complete") {
+        stopLoadPoll();
         send("loaded", {});
       }
     }, 500);
   }
+  /** @param {Element|null} rp */
+  function watchLoads(rp) {
+    pollUntilLoaded(null);
+    if (!rp) return;
+    // Dispatched on the element, and not bubbling, like rwp-url-change.
+    rp.addEventListener("rwp-page-loading", (e) => {
+      const d = /** @type {any} */ (e).detail || {};
+      if (d.loading === true) {
+        send("loading", {});
+        pollUntilLoaded(findReplayDoc(document, 0));
+      } else if (d.loading === false) {
+        // A page that isn't in the archive has no replayed document to
+        // finish, and the reader needs to see ReplayWeb.page say so.
+        if (d.replayNotFoundError) {
+          stopLoadPoll();
+          send("loaded", {});
+        } else {
+          pollUntilLoaded(null);
+        }
+      }
+    });
+  }
 
   // ── Init ──────────────────────────────────────────────────────────────────
   function init() {
-    watchFirstLoad();
     const rp = document.querySelector("replay-web-page");
+    watchLoads(rp);
     if (rp) {
       // ReplayWeb.page dispatches rwp-url-change on the element itself, and it
       // does not bubble, so the listener is on the element.
