@@ -563,7 +563,7 @@ pub(super) enum Denied {
     Insufficient(Need, L10n),
     /// [`Denied::Insufficient`] for someone opening a page in a browser: the
     /// same 403, as a page with the site's chrome that says why.
-    Page(maud::Markup),
+    Page(maud::Html),
 }
 
 impl Denied {

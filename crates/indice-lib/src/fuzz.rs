@@ -216,7 +216,7 @@ pub fn markdown(data: &[u8]) {
     let Ok(md) = std::str::from_utf8(data) else {
         return;
     };
-    let html = crate::markdown::render(md).0;
+    let html = crate::markdown::render(md).into_string();
     if let Some(why) = unsafe_html(&html) {
         panic!("{why}\n--- markdown\n{md:?}\n--- html\n{html}");
     }
@@ -351,7 +351,7 @@ mod tests {
     fn unsafe_html_passes_what_render_makes() {
         let md = "# T\n\n*a* **b** `c` [l](https://x.test \"t\") [m](mailto:a@x.test) \
                   [r](/p#q)\n\n3. one\n4. two\n\n```rust\nlet x = 1;\n```\n\n> q\n\n---\n";
-        let html = crate::markdown::render(md).0;
+        let html = crate::markdown::render(md).into_string();
         assert_eq!(unsafe_html(&html), None, "{html}");
     }
 

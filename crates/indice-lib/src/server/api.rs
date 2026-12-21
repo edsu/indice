@@ -294,7 +294,7 @@ fn annotation_view(
         timestamp: a.target.timestamp.clone(),
         selector,
         note_md: a.body.value.clone(),
-        note_html: crate::markdown::render(&a.body.value).0,
+        note_html: crate::markdown::render(&a.body.value).into_string(),
         href: super::collection::annotation_path(collection, &a.id),
         editable,
     }

@@ -1,7 +1,7 @@
 //! The homepage: the collection cards, the browse-by-year/site entry
 //! points, and the empty state.
 
-use maud::{html, Markup};
+use maud::{html, Html};
 
 use super::*;
 
@@ -39,7 +39,7 @@ pub struct HomeBrowse {
 
 /// The homepage: search box, tips, browse-by entry points, and a card per
 /// collection.
-pub fn home(cards: &[CollectionCard], browse: &HomeBrowse, chrome: &Chrome) -> Markup {
+pub fn home(cards: &[CollectionCard], browse: &HomeBrowse, chrome: &Chrome) -> Html {
     let management = chrome.manage;
     let l10n = &chrome.l10n;
     let body = html! {

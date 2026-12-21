@@ -1,6 +1,6 @@
 //! Crawl detail: one WACZ's provenance, capture range, and page list.
 
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 
 use super::*;
 
@@ -27,7 +27,7 @@ pub struct CrawlPage {
     pub description: Option<String>,
     /// The rendered (safe-HTML) Markdown curator note from
     /// `collections/<slug>/crawls/<id>.md`.
-    pub note: Option<PreEscaped<String>>,
+    pub note: Option<Html>,
     /// `/thumb/{id}` for this crawl's representative image, if it has one.
     pub thumb: Option<String>,
     /// The address that replays the crawl's first seed page; `None` when it
@@ -56,7 +56,7 @@ pub struct CrawlPage {
 }
 
 /// The crawl detail page: provenance panel, file metadata, and seed-page list.
-pub fn crawl(p: &CrawlPage) -> Markup {
+pub fn crawl(p: &CrawlPage) -> Html {
     let l10n = &p.chrome.l10n;
     let t = |key: &str| l10n.tr(key);
     let body = html! {

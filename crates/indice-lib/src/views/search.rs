@@ -1,7 +1,7 @@
 //! The search results page: the count line, active filters, the month
 //! timeline, the facet sidebar, and the result rows.
 
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 
 use super::*;
 
@@ -56,7 +56,7 @@ fn split_facet_items(items: &[FacetItem]) -> (Vec<&FacetItem>, Vec<&FacetItem>) 
 }
 
 /// One facet value in the sidebar.
-fn facet_item(it: &FacetItem, l10n: &L10n) -> Markup {
+fn facet_item(it: &FacetItem, l10n: &L10n) -> Html {
     html! {
         li.facet-item.active[it.active] {
             // aria-current says which value is applied; the checkmark beside it
@@ -165,7 +165,7 @@ pub fn search_results(
     timeline: &[TimelineBar],
     rows: &[SearchResultRow],
     chrome: &Chrome,
-) -> Markup {
+) -> Html {
     // Preserve the query when linking to another page.
     let l10n = &chrome.l10n;
     let page_href = |p: usize| format!("/search?q={}&page={}", nav.query_encoded, p);
@@ -252,7 +252,7 @@ pub fn search_results(
                                             }
                                         }
                                         @if let Some(s) = &r.snippet_html {
-                                            div.snippet { (PreEscaped(s)) }
+                                            div.snippet { (Html::from_already_escaped(s.clone())) }
                                         }
                                         div.result-coll {
                                             (l10n.tr("search-in-collection")) " " a href=(format!("/collection/{}", r.coll_href)) { em { (r.coll_display) } }

@@ -8,11 +8,11 @@
 //! text. This uses only `pulldown-cmark` (pure Rust) — no `ammonia`/`html5ever`
 //! sanitizer chain.
 
-use maud::PreEscaped;
+use maud::Html;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 /// Render a Markdown string to a sanitized HTML fragment.
-pub fn render(md: &str) -> PreEscaped<String> {
+pub fn render(md: &str) -> Html {
     // `drop_link` tracks a link whose destination we rejected: we skip its
     // Start/End tags but keep the inner text (so the words survive, unlinked).
     // Links cannot nest in CommonMark, so a single bool would do; a counter is
@@ -54,7 +54,7 @@ pub fn render(md: &str) -> PreEscaped<String> {
 
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
-    PreEscaped(html)
+    Html::from_already_escaped(html)
 }
 
 /// Validate a link/image destination. Relative paths and `#anchors` are allowed;
@@ -91,7 +91,7 @@ mod tests {
     use super::*;
 
     fn html(md: &str) -> String {
-        render(md).0
+        render(md).into_string()
     }
 
     #[test]
@@ -161,7 +161,7 @@ mod tests {
     }
 
     /// Bypass attempts against [`render`], since its output is spliced into the
-    /// DOM with `innerHTML` (annotations.js) and `PreEscaped` (the finding-aid
+    /// DOM with `innerHTML` (annotations.js) and `maud::Html` (the finding-aid
     /// and annotation views). Annotation bodies are authored by one user and
     /// shown to others, so this is the stored-XSS boundary.
     ///
