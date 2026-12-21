@@ -69,7 +69,7 @@
     <text x="434" y="322">GET /api/search</text>
     <text x="434" y="345">GET /files/{id}</text>
     <text x="434" y="368">GET /replay/…</text>
-    <text x="434" y="391">GET /collection/{id}/replay.json</text>
+    <text x="434" y="391">GET /collection/{id}/replay/{v}.json</text>
     <text x="434" y="414">GET /collection/{id}/pages</text>
   </g>
   <g font-size="11.5" fill="#6b6b6b">

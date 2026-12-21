@@ -124,10 +124,19 @@ pub(super) struct ReplayTarget {
 }
 
 /// The sub-pages of a collection that sit where a replay path's time would.
-const COLLECTION_PAGES: &[&str] = &["replay.json", "pages", "annotations"];
+/// Its replay manifest, `replay/{version}.json`, is matched apart.
+const COLLECTION_PAGES: &[&str] = &["pages", "annotations"];
 
 /// The same for a crawl.
 const CRAWL_PAGES: &[&str] = &["replay.json", "pages"];
+
+/// The version a collection manifest's file name carries, `{version}.json`
+/// with 16 lowercase hex digits (`collection_replay_source`), or `None` for
+/// any other name. `guard.js` accepts the same shape and no other.
+pub(super) fn manifest_version(file: &str) -> Option<&str> {
+    file.strip_suffix(".json")
+        .filter(|v| v.len() == 16 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
 
 /// The kind, id and the rest of a path under `/crawl/{id}/` or
 /// `/collection/{id}/` that could be a replay path: anything beyond the
@@ -146,7 +155,12 @@ fn replay_shaped(path: &str) -> Option<(ReplayKind, &str, &str)> {
         ReplayKind::Crawl => CRAWL_PAGES,
         ReplayKind::Collection => COLLECTION_PAGES,
     };
-    if own_pages.contains(&rest) {
+    let manifest = kind == ReplayKind::Collection
+        && rest
+            .strip_prefix("replay/")
+            .and_then(manifest_version)
+            .is_some();
+    if manifest || own_pages.contains(&rest) {
         return None;
     }
     (!id.is_empty()).then_some((kind, id, rest))

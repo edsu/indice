@@ -840,7 +840,10 @@ fn build_routers(
         .route("/", get(homepage))
         .route("/search", get(search_page))
         .route("/collection/{id}", get(collection_page))
-        .route("/collection/{id}/replay.json", get(collection_replay_json))
+        .route(
+            "/collection/{id}/replay/{file}",
+            get(collection_replay_json),
+        )
         .route("/collection/{id}/pages", get(collection_pages))
         .route("/collection/{id}/annotations", get(collection_annotations))
         .route(
@@ -1053,7 +1056,10 @@ fn build_routers(
         .route("/replay-frame", get(replay_frame))
         .route("/replay/", get(replay_index))
         .route("/replay/{*path}", get(replay_asset))
-        .route("/collection/{id}/replay.json", get(collection_replay_json))
+        .route(
+            "/collection/{id}/replay/{file}",
+            get(collection_replay_json),
+        )
         .route("/collection/{id}/pages", get(collection_pages))
         .route("/crawl/{id}/replay.json", get(crawl_replay_json))
         .route("/crawl/{id}/pages", get(crawl_pages))

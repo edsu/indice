@@ -39,20 +39,26 @@
     if (url.origin !== window.location.origin || url.search || url.hash) return null;
     // A crawl written into several WACZs replays from its own manifest,
     // cached apart from its /files/{id} (which its id names) so a reader's
-    // cache of the one file is not taken for all of them. Collection slugs
-    // and crawl ids hold no `_`, so the prefix names nothing else.
+    // cache of the one file is not taken for all of them. A collection's
+    // manifest carries a version naming its members, and each version is
+    // cached under a name of its own: ReplayWeb.page never rereads a
+    // collection it has stored, so a member added later is loaded only under
+    // a new name. Collection slugs and crawl ids hold no `_`, so the prefixes
+    // name nothing else.
     var prefix = "";
+    var suffix = "";
     var m = url.pathname.match(/^\/crawl\/([^/]+)\/replay\.json$/);
     if (m) {
       prefix = "crawl_";
+    } else if ((m = url.pathname.match(/^\/collection\/([^/]+)\/replay\/([0-9a-f]{16})\.json$/))) {
+      prefix = "coll_";
+      suffix = "_" + m[2];
     } else {
-      m =
-        url.pathname.match(/^\/files\/([^/]+)$/) ||
-        url.pathname.match(/^\/collection\/([^/]+)\/replay\.json$/);
+      m = url.pathname.match(/^\/files\/([^/]+)$/);
     }
     if (!m) return null;
     try {
-      return { path: url.pathname, coll: prefix + decodeURIComponent(m[1]) };
+      return { path: url.pathname, coll: prefix + decodeURIComponent(m[1]) + suffix };
     } catch (e) {
       return null; // a malformed escape: not one of ours
     }

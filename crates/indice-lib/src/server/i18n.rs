@@ -71,12 +71,14 @@ pub(super) fn same_for_every_language(method: &Method, path: &str) -> bool {
     {
         return true;
     }
-    // `/crawl/{id}/replay.json`, `/collection/{id}/pages` and the like, and not
-    // a replayed page whose own address ends in `/pages`, which has more parts.
-    matches!(
-        path.split('/').collect::<Vec<_>>()[..],
-        ["", "crawl" | "collection", _, "replay.json" | "pages"]
-    )
+    // `/crawl/{id}/replay.json`, `/collection/{id}/pages` and the like,
+    // `/collection/{id}/replay/{version}.json`, and not a replayed page whose
+    // own address ends in `/pages`, which has more parts.
+    match path.split('/').collect::<Vec<_>>()[..] {
+        ["", "crawl" | "collection", _, "replay.json" | "pages"] => true,
+        ["", "collection", _, "replay", file] => super::util::manifest_version(file).is_some(),
+        _ => false,
+    }
 }
 
 /// The language for a refusal made before any handler runs (a rate limit, a

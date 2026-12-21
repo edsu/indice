@@ -599,7 +599,7 @@ The operator sees a refusal in the server log twice: once when it starts, naming
 These serve ReplayWeb.page's in-browser player, and tooling can use them too. They answer on both the site and the replay origin; the player reads them from the replay origin:
 
 - **`GET /files/{id}`**: the raw WACZ for a crawl, honoring HTTP `Range` requests (partial fetches). This is how replay reads archived resources without downloading the whole file. On a server it is sent with `Access-Control-Allow-Origin: *`, so another site's ReplayWeb.page can replay a public archive; a workstation sends no such header.
-- **`GET /collection/{id}/replay.json`**: a multi-WACZ replay manifest for a collection (every member crawl), handed to wabac.js so cross-crawl links resolve.
+- **`GET /collection/{id}/replay/{version}.json`**: a multi-WACZ replay manifest for a collection (every member crawl), handed to wabac.js so cross-crawl links resolve. The version names the collection's members, so the address changes when one is added, removed or replaced and the browser reads the new list. Only the current version is served; the viewer gives its address, and any other is a 404.
 - **`GET /collection/{id}/pages`**: the collection's page list and URL→capture resolution, scoped to the collection.
 - **`GET /crawl/{id}/replay.json`** and **`GET /crawl/{id}/pages`**: the same for one crawl that Browsertrix wrote into several WACZs, listing every file of the crawl, so a page replays with the stylesheets and scripts stored in the crawl's other files.
 

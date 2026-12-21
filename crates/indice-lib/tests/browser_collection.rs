@@ -2,7 +2,7 @@
 //!
 //! Companion to `browser.rs` (single-WACZ). It proves the thing only a real
 //! browser can: that wabac.js consumes our collection manifest
-//! (`GET /collection/{id}/replay.json`) and replays pages from *different member
+//! (`GET /collection/{id}/replay/{version}.json`) and replays pages from *different member
 //! WACZs* within one collection — i.e. genuine multi-WACZ replay, not just one
 //! WACZ loaded. `#[ignore]`d by default (needs a WebDriver + browser).
 //!
@@ -104,6 +104,55 @@ async fn browser_renders_multi_wacz_collection() {
     let driver = connect_driver().await;
 
     let result = drive_and_check(&driver, addr, &id).await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
+}
+
+/// A member added to a collection after a reader replayed it is found on the
+/// reader's next visit, without their clearing anything. ReplayWeb.page keeps
+/// a collection's file list and never reads it again, so this needs the
+/// viewer's source to change with the members.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn a_member_added_later_replays_in_the_same_browser() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let coll = "Test Collection";
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, coll).unwrap();
+    let id = indice_lib::collections::slugify(coll);
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect_driver().await;
+    let result = async {
+        render_check(
+            &driver,
+            addr,
+            &id,
+            "https://storymaps.arcgis.com/stories/278e1b5c18a3474082e583e889705179",
+            "20260609213407",
+            "2Tone",
+        )
+        .await?;
+        indice_lib::index::index_path(
+            &fixture("github-bitcoin-mining.wacz"),
+            tmp.path(),
+            None,
+            coll,
+        )
+        .map_err(|e| e.to_string())?;
+        render_check(
+            &driver,
+            addr,
+            &id,
+            "https://github.com/DocNow/hydrator/pull/78/files",
+            "20210417155642",
+            // Not "hydrator", which is in the URL and so in ReplayWeb.page's
+            // "not found" message too.
+            "AmazoneyBobuxey",
+        )
+        .await
+    }
+    .await;
     let _ = driver.quit().await;
     server.abort();
     result.unwrap();
