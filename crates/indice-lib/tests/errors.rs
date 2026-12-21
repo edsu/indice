@@ -180,7 +180,10 @@ async fn a_public_failure_answers_with_a_reference_and_logs_the_cause() {
 #[tokio::test]
 async fn a_failure_on_the_replay_origin_has_a_reference_too() {
     let s = serve(broken_home(), None).await;
-    let url = format!("{}/collection/anything/replay.json", s.replay);
+    let url = format!(
+        "{}/collection/anything/replay/0123456789abcdef.json",
+        s.replay
+    );
     let (status, body) = call("GET", url, None).await;
 
     assert_eq!(status, 500, "{body}");

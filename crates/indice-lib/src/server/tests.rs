@@ -835,7 +835,10 @@ fn a_replay_path_is_logged_without_the_page() {
         ),
         ("/crawl/aeea520d", "/crawl/aeea520d"),
         ("/collection/c/pages", "/collection/c/pages"),
-        ("/collection/c/replay.json", "/collection/c/replay.json"),
+        (
+            "/collection/c/replay/0123456789abcdef.json",
+            "/collection/c/replay/0123456789abcdef.json",
+        ),
         ("/collection/c/annotations", "/collection/c/annotations"),
         // A note's own page is cut like a replayed page: it is what someone
         // read.
@@ -1053,7 +1056,7 @@ async fn pages_vary_on_accept_language() {
         "/api/timemap/link/https://ex.test/".to_string(),
         "/api/timegate/https://ex.test/".to_string(),
         format!("/crawl/{id}/replay.json"),
-        "/collection/c/replay.json".to_string(),
+        "/collection/c/replay/0123456789abcdef.json".to_string(),
         format!("/thumb/{id}"),
     ] {
         let (_, headers, _) = get_with(&app, &path, None).await;
@@ -1068,6 +1071,13 @@ fn only_shared_answers_skip_the_readers_language() {
     use axum::http::Method;
     let same = i18n::same_for_every_language;
     assert!(same(&Method::GET, "/crawl/abc/pages"));
+    assert!(same(
+        &Method::GET,
+        "/collection/c/replay/0123456789abcdef.json"
+    ));
+    // Not a manifest's address: a localized "not found".
+    assert!(!same(&Method::GET, "/collection/c/replay/"));
+    assert!(!same(&Method::GET, "/collection/c/replay/x.html"));
     assert!(same(&Method::GET, "/api/annotations"));
     assert!(!same(
         &Method::GET,

@@ -306,7 +306,7 @@ async fn crawlers_list_only_indices_own_pages_and_skip_what_is_costly() {
         "/collection/x/2025/https://example.org/",
         "/thumb/x",
         "/collection-thumb/x",
-        "/collection/x/replay.json",
+        "/collection/x/replay/0123456789abcdef.json",
         "/collection/x/pages",
     ] {
         assert!(fetchable(&patterns, path), "{path} should be fetchable");

@@ -460,15 +460,21 @@ pub(super) async fn collection_annotation(
 }
 
 /// A wabac (ReplayWeb.page) multi-WACZ collection manifest for a collection: the
-/// JSON that `<replay-web-page source="…/replay.json">` loads to replay every
+/// JSON that `<replay-web-page source="…/replay/{version}.json">` loads to replay every
 /// member crawl as one collection (`replay_manifest`). A streamed Browsertrix
 /// member's path is its presigned URL when one is cached, and every other
 /// member's is its `/files/{id}`: the collection may span many Browsertrix
 /// items, a lookup each, so it resolves none (`presigned::cached_urls`).
 ///
+/// Served at `/collection/{id}/replay/{version}.json`, the address
+/// [`collection_replay_source`] gives, and only for the current version: a
+/// browser stores the manifest under the version's name, so an older address
+/// answered with today's members would store one list under another's name.
+/// A viewer opened before a member changed fails to load once, and a reload
+/// gives it the new address.
 pub(super) async fn collection_replay_json(
     State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Path((id, file)): axum::extract::Path<(String, String)>,
 ) -> Response {
     // The replay manifest is read by wabac, not a person: English, like the
     // other documented read endpoints.
@@ -480,6 +486,13 @@ pub(super) async fn collection_replay_json(
     let Some(c) = manifest.collection_by_id(&id) else {
         return (StatusCode::NOT_FOUND, "collection not found").into_response();
     };
+    if manifest_version(&file) != Some(collection_replay_version(&manifest, &id).as_str()) {
+        return (
+            StatusCode::NOT_FOUND,
+            "not this collection's current manifest",
+        )
+            .into_response();
+    }
     let files: Vec<(String, &Wacz)> = manifest
         .members_of(&id)
         .map(|w| (w.id.clone(), w))
@@ -492,6 +505,47 @@ pub(super) async fn collection_replay_json(
         &c.name,
         c.description.as_deref(),
     )
+}
+
+/// What replay loads for a whole collection: its manifest, at an address that
+/// names the collection's members.
+///
+/// ReplayWeb.page stores a collection under its name the first time it reads
+/// the manifest, and on later visits uses the stored copy without reading the
+/// manifest again. A member added since would be named by the pages query but
+/// missing from the stored list, and its pages not found. So the address
+/// carries a version of the members ([`collection_replay_version`]), and the
+/// replay frame stores each version under a name of its own (`guard.js`): a
+/// changed member means a new address and a fresh read, and the same members
+/// reuse what the reader has stored.
+pub(super) fn collection_replay_source(manifest: &Manifest, id: &str) -> String {
+    let version = collection_replay_version(manifest, id);
+    format!("/collection/{}/replay/{version}.json", url_encode(id))
+}
+
+/// The first 16 hex digits of a SHA-256 of the collection's members, each by
+/// its id and its file's hash, in id order. The hash is there because
+/// ReplayWeb.page never rereads a file it already holds under a name, so a
+/// file replaced under the same id needs a new version too.
+fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
+    use sha2::Digest;
+    let mut members: Vec<(&str, &str)> = manifest
+        .members_of(id)
+        .map(|w| (w.id.as_str(), w.sha256.as_str()))
+        .collect();
+    members.sort_unstable();
+    let mut hash = sha2::Sha256::new();
+    for (id, sha256) in members {
+        // Separators neither holds, so two lists can't run together alike.
+        hash.update(id.as_bytes());
+        hash.update(b" ");
+        hash.update(sha256.as_bytes());
+        hash.update(b"\n");
+    }
+    hash.finalize()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// A wabac multi-WACZ manifest of `files`, for a collection's replay or for
@@ -507,8 +561,9 @@ pub(super) async fn collection_replay_json(
 /// location, so wabac reads its bytes directly instead of through
 /// `/files/{id}`, which would add a redirect to every one of a page's hundreds
 /// of range reads. A file not in `presigned` goes by `/files/{id}`. A
-/// presigned URL expires, so the manifest is not to be cached: each visit
-/// fetches it again, and wabac takes the fresh URLs from it.
+/// presigned URL expires, so the manifest is not to be cached: when a read
+/// from a stored URL fails, wabac fetches the manifest again and takes the
+/// fresh URLs from it.
 pub(super) fn replay_manifest(
     files: &[(String, &Wacz)],
     presigned: &HashMap<String, String>,

@@ -90,6 +90,22 @@ async fn get(router: &axum::Router, path: &str) -> (StatusCode, String) {
     (status, body)
 }
 
+/// The address of collection `coll`'s current replay manifest in `home`, as
+/// its viewer names it.
+async fn manifest_path(home: &Path, coll: &str) -> String {
+    let Routers { app, .. } = server(home);
+    let (_, html) = get(
+        &app,
+        &format!("/collection/{coll}/2025/https://example.org/"),
+    )
+    .await;
+    html.split(r#""source":""#)
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the viewer names its source")
+        .to_string()
+}
+
 // ── The app origin ────────────────────────────────────────────────────────────
 
 /// The viewer frames the configured replay origin, and does not run
@@ -248,7 +264,7 @@ async fn the_viewer_takes_what_to_replay_from_its_address() {
     .await;
     assert_eq!(status, StatusCode::OK);
     for expected in [
-        r#""source":"/collection/demo/replay.json""#,
+        r#""source":"/collection/demo/replay/"#,
         r#""url":"https://example.org/search?q=sea%20ice&p=2""#,
         r#""ts":"2025""#,
         r#""base":"/collection/demo""#,
@@ -540,7 +556,7 @@ async fn replay_data_is_served_on_both_origins() {
         )
         .await;
         assert_eq!(status, StatusCode::PARTIAL_CONTENT);
-        let (status, _) = get(router, &format!("/collection/{coll}/replay.json")).await;
+        let (status, _) = get(router, &manifest_path(tmp.path(), &coll).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(get(router, "/health").await.0, StatusCode::OK);
     }
@@ -562,7 +578,7 @@ async fn a_workstation_refuses_a_rebound_name_on_both_listeners() {
     let Routers { app, replay } = indice_lib::server::routers(tmp.path(), config).unwrap();
     let paths = [
         format!("/files/{wacz}"),
-        format!("/collection/{coll}/replay.json"),
+        manifest_path(tmp.path(), &coll).await,
     ];
     for router in [&app, &replay] {
         for path in &paths {

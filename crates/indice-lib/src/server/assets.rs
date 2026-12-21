@@ -264,7 +264,7 @@ pub(super) async fn replay_page(
         };
         ReplayContext {
             base: ReplayScope::Collection(&c.id).base(),
-            source: format!("/collection/{}/replay.json", c.id),
+            source: collection_replay_source(&manifest, &c.id),
             url: target.url,
             ts: target.ts,
             name: c.name.clone(),

@@ -1720,3 +1720,91 @@ async fn the_editor_shows_a_draft_is_on_its_way() {
     server.abort();
     result.unwrap();
 }
+
+/// The name ReplayWeb.page stores each of indice's sources under comes from
+/// its path, and nothing but indice's own paths gets one (`guard.js`). A
+/// collection's manifest is stored per version, so a reader's copy of an older
+/// member list is never taken for the current one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn each_source_is_stored_under_a_name_from_its_path() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, "own").unwrap();
+    let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+    let id = manifest.waczs[0].id.clone();
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+
+    let driver = connect().await;
+    let result = async {
+        let page_url = "https://storymaps.arcgis.com/stories/278e1b5c18a3474082e583e889705179";
+        driver
+            .goto(&format!(
+                "http://{addr}/crawl/{id}/20260609213407/{page_url}"
+            ))
+            .await
+            .map_err(|e| e.to_string())?;
+        let replay = driver
+            .execute(
+                "return document.querySelector('meta[name=\"indice-replay-origin\"]').content;",
+                vec![],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        driver
+            .goto(&format!("{replay}/replay-frame"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let version = "0123456789abcdef";
+        let cases = [
+            ("/files/abc".to_string(), Some("abc".to_string())),
+            (
+                "/crawl/abc/replay.json".to_string(),
+                Some("crawl_abc".to_string()),
+            ),
+            (
+                format!("/collection/demo/replay/{version}.json"),
+                Some(format!("coll_demo_{version}")),
+            ),
+            (
+                format!("{replay}/collection/demo/replay/{version}.json"),
+                Some(format!("coll_demo_{version}")),
+            ),
+            ("/collection/demo/replay.json".to_string(), None),
+            (
+                "/collection/demo/replay/0123456789ABCDEF.json".to_string(),
+                None,
+            ),
+            ("/collection/demo/replay/0123.json".to_string(), None),
+            (format!("/collection/demo/replay/{version}.json?v=2"), None),
+            (format!("/collection/demo/replay/{version}"), None),
+            (
+                format!("http://elsewhere.example/collection/demo/replay/{version}.json"),
+                None,
+            ),
+        ];
+        for (source, expected) in cases {
+            let got = driver
+                .execute(
+                    "const s = window.indiceSource(arguments[0]); return s ? s.coll : null;",
+                    vec![serde_json::json!(source)],
+                )
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .as_str()
+                .map(str::to_string);
+            if got != expected {
+                return Err(format!("{source}: {got:?}, not {expected:?}"));
+            }
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+    let _ = driver.quit().await;
+    server.abort();
+    result.unwrap();
+}

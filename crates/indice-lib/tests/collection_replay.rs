@@ -1,5 +1,5 @@
 //! Integration tests for the collection multi-WACZ replay manifest
-//! (`GET /collection/{id}/replay.json`), the primitive that lets wabac.js replay
+//! (`GET /collection/{id}/replay/{version}.json`), the primitive that lets wabac.js replay
 //! a whole collection at once.
 
 use axum::body::Body;
@@ -89,7 +89,7 @@ async fn replay_json_lists_every_member_in_wabac_shape() {
     );
 
     let app = public_router(tmp.path());
-    let (status, json) = get_json(app, &format!("/collection/{id}/replay.json")).await;
+    let (status, json) = get_json(app, &manifest_path(tmp.path(), &id).await).await;
     assert_eq!(status, StatusCode::OK);
 
     // Top-level shape wabac expects: { resources: [...], metadata: {...} }.
@@ -144,7 +144,11 @@ async fn collection_replay_button_opens_on_a_default_landing_page() {
 async fn replay_json_404s_for_unknown_collection() {
     let (tmp, _id) = home_with_collection();
     let app = public_router(tmp.path());
-    let (status, _json) = get_json(app, "/collection/does-not-exist/replay.json").await;
+    let (status, _json) = get_json(
+        app,
+        "/collection/does-not-exist/replay/0123456789abcdef.json",
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -152,7 +156,7 @@ async fn replay_json_404s_for_unknown_collection() {
 async fn replay_json_metadata_has_no_pages_query_url() {
     let (tmp, id) = home_with_collection();
     let app = public_router(tmp.path());
-    let (status, json) = get_json(app, &format!("/collection/{id}/replay.json")).await;
+    let (status, json) = get_json(app, &manifest_path(tmp.path(), &id).await).await;
     assert_eq!(status, StatusCode::OK);
     // pagesQueryUrl belongs at the manifest's top level, where wabac's
     // loadFromJSON reads it. Under `metadata` wabac would ignore it.
@@ -217,7 +221,7 @@ async fn replay_json_uses_browsertrix_hash_for_streamed_members() {
     std::fs::write(&waczs, serde_json::to_vec(&v).unwrap()).unwrap();
 
     let app = public_router(tmp.path());
-    let (status, json) = get_json(app, &format!("/collection/{id}/replay.json")).await;
+    let (status, json) = get_json(app, &manifest_path(tmp.path(), &id).await).await;
     assert_eq!(status, StatusCode::OK);
     let r = json["resources"]
         .as_array()
@@ -544,7 +548,7 @@ async fn a_streamed_crawl_replays_straight_from_its_presigned_urls() {
     assert_eq!(bt.calls(), 1, "one lookup for both files");
 
     // The collection's manifest, from the same cache.
-    let (_, json) = get_json(app.clone(), &format!("/collection/{id}/replay.json")).await;
+    let (_, json) = get_json(app.clone(), &manifest_path(tmp.path(), &id).await).await;
     let paths = paths_by_id(&json);
     for (wacz, source) in &files {
         assert_eq!(paths[wacz], presigned(source));
@@ -604,7 +608,7 @@ async fn a_collection_of_items_makes_no_lookups_for_its_manifest() {
         unreachable!()
     };
 
-    let (_, json) = get_json(app.clone(), &format!("/collection/{id}/replay.json")).await;
+    let (_, json) = get_json(app.clone(), &manifest_path(tmp.path(), &id).await).await;
     let paths = paths_by_id(&json);
     assert_eq!(paths[first], format!("/files/{first}"));
     assert_eq!(paths[second], format!("/files/{second}"));
@@ -617,7 +621,7 @@ async fn a_collection_of_items_makes_no_lookups_for_its_manifest() {
     // wabac opens the other crawl's file through `/files/{id}`.
     let resp = get_response(app.clone(), &format!("/files/{second}")).await;
     assert_eq!(resp.headers()["location"], presigned(second_source));
-    let (_, json) = get_json(app, &format!("/collection/{id}/replay.json")).await;
+    let (_, json) = get_json(app, &manifest_path(tmp.path(), &id).await).await;
     let paths = paths_by_id(&json);
     assert_eq!(paths[first], presigned(first_source));
     assert_eq!(paths[second], presigned(second_source));
@@ -658,7 +662,123 @@ async fn a_manifest_never_hands_out_an_expired_url() {
     }
     assert_eq!(down.calls(), 1, "not asked again for the other file");
     // A collection's manifest doesn't wait on Browsertrix at all.
-    let (status, _) = get_json(app, &format!("/collection/{id}/replay.json")).await;
+    let (status, _) = get_json(app, &manifest_path(tmp.path(), &id).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(down.calls(), 1);
+}
+
+/// The address of collection `id`'s current replay manifest in `home`, as its
+/// viewer names it.
+async fn manifest_path(home: &Path, id: &str) -> String {
+    let viewer = format!("/collection/{id}/2025/https://example.org/");
+    viewer_source(routers(home).app, &viewer).await
+}
+
+/// Rewrite the manifest's record of each member with `edit`, as an import or
+/// a delete would change it.
+fn edit_members(home: &Path, edit: impl Fn(&mut Vec<serde_json::Value>)) {
+    let waczs = home.join("index").join("waczs.json");
+    let mut v: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(&waczs).unwrap()).unwrap();
+    edit(&mut v);
+    std::fs::write(&waczs, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// The `source` the viewer at `viewer` hands ReplayWeb.page.
+async fn viewer_source(app: axum::Router, viewer: &str) -> String {
+    let (status, html) = get_text(app, viewer).await;
+    assert_eq!(status, StatusCode::OK, "{viewer}");
+    html.split(r#""source":""#)
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the viewer names its source")
+        .to_string()
+}
+
+/// ReplayWeb.page keeps a collection's manifest under the collection's name
+/// and doesn't read it again, so a member added later would never be loaded.
+/// The viewer's source therefore names the collection's members, as a version
+/// in its path: adding one gives a new source, which ReplayWeb.page loads
+/// afresh, while the same members keep the same source, so a reader's stored
+/// copy is reused.
+#[tokio::test]
+async fn a_collections_replay_source_changes_when_a_member_is_added() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let coll = "Test Collection";
+    indice_lib::index::index_path(&fixture("a.wacz"), tmp.path(), None, coll).unwrap();
+    let id = indice_lib::collections::slugify(coll);
+    let indice_lib::server::Routers { app, replay } = routers(tmp.path());
+    let viewer = format!("/collection/{id}/2025/{GH_PAGE}");
+
+    let first = viewer_source(app.clone(), &viewer).await;
+    let version = first
+        .strip_prefix(&format!("/collection/{id}/replay/"))
+        .and_then(|s| s.strip_suffix(".json"))
+        .unwrap_or_else(|| panic!("a versioned collection manifest: {first}"));
+    assert!(
+        version.len() == 16
+            && version
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "16 lowercase hex digits: {version}"
+    );
+    assert_eq!(viewer_source(app.clone(), &viewer).await, first, "stable");
+    for router in [app.clone(), replay.clone()] {
+        let (status, json) = get_json(router, &first).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["resources"].as_array().unwrap().len(), 1);
+    }
+
+    indice_lib::index::index_path(
+        &fixture("github-bitcoin-mining.wacz"),
+        tmp.path(),
+        None,
+        coll,
+    )
+    .unwrap();
+    let second = viewer_source(app.clone(), &viewer).await;
+    assert_ne!(second, first, "a new member gives a new source");
+    for router in [app.clone(), replay] {
+        let (status, json) = get_json(router, &second).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["resources"].as_array().unwrap().len(), 2);
+    }
+
+    // Removing the added member brings back the first members, and so the
+    // first source, whatever order the manifest lists them in.
+    edit_members(tmp.path(), |v| {
+        v.retain(|w| !w["name"].as_str().unwrap_or_default().contains("GitHub"));
+        v.reverse();
+    });
+    assert_eq!(viewer_source(app.clone(), &viewer).await, first);
+
+    // A member whose file changed under the same id is a new version too:
+    // ReplayWeb.page never rereads a file it already holds under that name.
+    edit_members(tmp.path(), |v| {
+        v[0]["sha256"] = serde_json::json!("0".repeat(64))
+    });
+    assert_ne!(viewer_source(app, &viewer).await, first, "a changed member");
+}
+
+/// A manifest is served only at the address of the collection's current
+/// members, so a reader's browser never stores one list under another's
+/// name. Anything else under `/collection/{id}/replay/` is not found.
+#[tokio::test]
+async fn only_the_current_manifest_is_served() {
+    let (tmp, id) = home_with_collection();
+    let indice_lib::server::Routers { app, replay } = routers(tmp.path());
+    let current = manifest_path(tmp.path(), &id).await;
+    for router in [app, replay] {
+        assert_eq!(get_text(router.clone(), &current).await.0, StatusCode::OK);
+        for stale in [
+            format!("/collection/{id}/replay/0123456789abcdef.json"),
+            current.replace(".json", ".html"),
+            current.replace(".json", ""),
+            format!("/collection/{id}/replay/"),
+            format!("/collection/{id}/replay.json"),
+        ] {
+            let (status, body) = get_text(router.clone(), &stale).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{stale}: {body}");
+        }
+    }
 }

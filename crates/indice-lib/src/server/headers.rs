@@ -83,7 +83,6 @@ const APP_CRAWL: CrawlPolicy = CrawlPolicy {
         "/files/",
         "/thumb/",
         "/collection-thumb/",
-        "/collection/*/replay.json",
         "/collection/*/pages",
         "/search",
         "/api/",
