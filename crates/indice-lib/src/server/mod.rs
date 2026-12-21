@@ -744,7 +744,9 @@ fn build_routers(
         );
     }
     let mut site = crate::views::Site::new(&home_config.site);
-    site.head = analytics.as_ref().map(|a| maud::PreEscaped(a.head.clone()));
+    site.head = analytics
+        .as_ref()
+        .map(|a| maud::Html::from_already_escaped(a.head.clone()));
     let upload_limits = UploadLimits {
         per_upload: home_config.max_upload_bytes(),
         archive: home_config.max_archive_bytes(),

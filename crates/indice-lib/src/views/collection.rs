@@ -1,7 +1,7 @@
 //! Collection detail — the finding aid — and the per-collection annotations
 //! index it links to.
 
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 
 use super::*;
 
@@ -30,7 +30,7 @@ pub struct CollectionPage {
     pub description: Option<String>,
     /// The rendered (safe-HTML) Markdown narrative — Scope & Content / Custodial
     /// history / Appraisal.
-    pub narrative: Option<PreEscaped<String>>,
+    pub narrative: Option<Html>,
     pub creator: Option<String>,
     pub dates: Option<String>,
     pub rights: Option<String>,
@@ -121,7 +121,7 @@ impl CollectionPage {
 /// crawls, each with its own representative image (a collection spans multiple
 /// crawls of multiple sites, so the grid conveys that breadth better than one
 /// hero image would).
-pub fn collection(p: &CollectionPage) -> Markup {
+pub fn collection(p: &CollectionPage) -> Html {
     let curatorial = p.curatorial_rows();
     let missing = p.missing_minimum();
     let l10n = &p.chrome.l10n;
@@ -258,7 +258,7 @@ pub fn collection(p: &CollectionPage) -> Markup {
 pub struct AnnoLink {
     pub author: String,
     pub date: String,
-    pub note_html: PreEscaped<String>,
+    pub note_html: Html,
     pub page_url: String,
     pub replay_href: String,
     /// The note's own page, `/collection/{id}/annotations/{key}`; `None` for
@@ -292,7 +292,7 @@ pub struct AnnotationsIndexPage {
 }
 
 /// A public browse of every annotation in a collection.
-pub fn annotations_index(p: &AnnotationsIndexPage) -> Markup {
+pub fn annotations_index(p: &AnnotationsIndexPage) -> Html {
     let l10n = &p.chrome.l10n;
     let heading = l10n.tr("collection-annotations-heading");
     let body = html! {
@@ -325,7 +325,7 @@ pub fn annotations_index(p: &AnnotationsIndexPage) -> Markup {
 
 /// A note as the Annotations page and its own page show it; `linked` adds the
 /// link to its own page, which that page doesn't need.
-fn anno_entry(a: &AnnoLink, linked: bool, l10n: &L10n) -> Markup {
+fn anno_entry(a: &AnnoLink, linked: bool, l10n: &L10n) -> Html {
     html! {
         div.anno-index-meta {
             span.anno-author { (a.author) } ", " (a.date)
@@ -347,7 +347,7 @@ fn anno_entry(a: &AnnoLink, linked: bool, l10n: &L10n) -> Markup {
 /// One note on a page of its own, at the URL its JSON-LD names as its id.
 /// The page carries that JSON-LD too, for whatever reads pages rather than
 /// asking for JSON.
-pub fn annotation_page(p: &AnnotationPage) -> Markup {
+pub fn annotation_page(p: &AnnotationPage) -> Html {
     let l10n = &p.chrome.l10n;
     let body = html! {
         p.crumb {
@@ -364,7 +364,7 @@ pub fn annotation_page(p: &AnnotationPage) -> Markup {
         }
         // Data, not script: a type the browser does not run, so the policy
         // refusing inline script does not apply.
-        script type="application/ld+json" { (PreEscaped(&p.json_ld)) }
+        script type="application/ld+json" { (Html::from_already_escaped(p.json_ld.clone())) }
     };
     layout(
         Some(&l10n.tr_args(

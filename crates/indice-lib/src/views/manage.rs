@@ -1,7 +1,7 @@
 //! Management UI: the finding-aid form and the accession
 //! desk. The desk's behaviour lives in `static/assets/manage.js`.
 
-use maud::{html, Markup};
+use maud::{html, Html};
 
 use super::*;
 
@@ -75,7 +75,7 @@ pub struct DraftingInfo {
     pub model: String,
     pub service: String,
     /// The operator's note about the service (`llm.notice`), rendered.
-    pub notice: Option<maud::PreEscaped<String>>,
+    pub notice: Option<maud::Html>,
     /// How long the editor waits for an answer, for the waiting message.
     pub timeout_secs: u64,
     /// What a draft would send now, when it could be worked out.
@@ -125,7 +125,7 @@ impl FormDraft {
 /// Below the Draft button, before anything is sent: which model at which
 /// service, the operator's note about it, and what would be sent, down to the
 /// pages and the full prompt.
-fn draft_panel(m: &DraftingInfo, l10n: &crate::i18n::L10n) -> Markup {
+fn draft_panel(m: &DraftingInfo, l10n: &crate::i18n::L10n) -> Html {
     html! {
         div.draft-panel {
             p.draft-who {
@@ -164,7 +164,7 @@ fn draft_panel(m: &DraftingInfo, l10n: &crate::i18n::L10n) -> Markup {
 }
 
 /// The marker on a field a draft filled: say so, so the curator reviews it.
-fn drafted_mark(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::L10n) -> Markup {
+fn drafted_mark(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::L10n) -> Html {
     html! {
         @if draft.is_some_and(|d| d.filled(field)) {
             " " span.drafted-mark { (l10n.tr("form-drafted-mark")) }
@@ -174,7 +174,7 @@ fn drafted_mark(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::L10n
 
 /// For a field already written, the draft's alternative, used only if the
 /// curator ticks the box.
-fn draft_suggestion(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::L10n) -> Markup {
+fn draft_suggestion(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::L10n) -> Html {
     html! {
         @if let Some(text) = draft.and_then(|d| d.suggestion(field)) {
             div.draft-suggestion {
@@ -192,7 +192,7 @@ fn draft_suggestion(draft: Option<&FormDraft>, field: &str, l10n: &crate::i18n::
 /// The finding-aid form (`/manage/collections/new` and `/manage/edit/{id}`):
 /// create or edit a collection's curatorial description. POSTs to
 /// `/api/collections`.
-pub fn collection_form(form: &CollectionFormData, chrome: &Chrome) -> Markup {
+pub fn collection_form(form: &CollectionFormData, chrome: &Chrome) -> Html {
     let back = if form.editing {
         format!("/collection/{}", form.id)
     } else {
@@ -309,7 +309,7 @@ pub fn accession_desk(
     max_upload: Option<&(u64, String)>,
     room_left: Option<&(u64, String)>,
     imports: ImportTabs,
-) -> Markup {
+) -> Html {
     let l10n = &chrome.l10n;
     let t = |key: &str| l10n.tr(key);
     let body = html! {

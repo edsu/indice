@@ -283,12 +283,19 @@ pub(super) async fn replay_page(
     let json = serde_json::to_string(&context)
         .unwrap_or_default()
         .replace('<', "\\u003c");
-    let head = state.site.head.as_ref().map_or("", |h| h.0.as_str());
+    // maud's `Html` lends no `&str`, so the snippet is copied; it is a few
+    // lines that the operator wrote.
+    let head = state
+        .site
+        .head
+        .clone()
+        .map(maud::Html::into_string)
+        .unwrap_or_default();
     let template = String::from_utf8_lossy(&file.data);
     let html = viewer_html(
         &template,
         &l10n,
-        head,
+        &head,
         origin.as_str(),
         &state.site.name,
         &json,

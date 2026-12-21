@@ -1,11 +1,11 @@
 //! Server-rendered HTML views, built with [Maud]. Handlers in `server.rs` gather
-//! data and hand it to these functions, which return a [`Markup`] response.
+//! data and hand it to these functions, which return an [`Html`] response.
 //! Shared page chrome lives in [`layout`]; styling lives in the served
 //! `/assets/app.css` stylesheet (no inline `<style>`).
 //!
 //! [Maud]: https://maud.lambda.xyz/
 
-use maud::{html, Markup, DOCTYPE};
+use maud::{html, Html, DOCTYPE};
 
 use crate::i18n::{FluentArg, L10n};
 
@@ -62,10 +62,10 @@ pub struct Site {
     /// The operator's tagline, already rendered from Markdown. `None` means
     /// unset: the page shows the default in the reader's language
     /// ([`Site::tagline`]).
-    pub tagline: Option<maud::PreEscaped<String>>,
+    pub tagline: Option<maud::Html>,
     /// The operator's analytics snippet (`analytics.head`), for every page's
     /// `<head>`, as they wrote it.
-    pub head: Option<maud::PreEscaped<String>>,
+    pub head: Option<maud::Html>,
     /// The language for a reader whose browser asks for none indice has
     /// (`site.language`).
     pub language: unic_langid::LanguageIdentifier,
@@ -76,9 +76,9 @@ impl Site {
     /// never translated, or the default message in the reader's language. Both go
     /// through the Markdown renderer, which escapes raw HTML, so a translation
     /// reaches the page only as escaped text.
-    pub fn tagline(&self, l10n: &crate::i18n::L10n) -> maud::PreEscaped<String> {
+    pub fn tagline(&self, l10n: &crate::i18n::L10n) -> maud::Html {
         match &self.tagline {
-            Some(own) => maud::PreEscaped(own.0.clone()),
+            Some(own) => own.clone(),
             None => crate::markdown::render(&l10n.tr("site-tagline-default")),
         }
     }
@@ -123,8 +123,8 @@ pub fn layout(
     title: Option<&str>,
     chrome: &Chrome,
     search: Option<&SearchBox>,
-    body: Markup,
-) -> Markup {
+    body: Html,
+) -> Html {
     let manage = chrome.manage;
     let site = &chrome.site;
     let l10n = &chrome.l10n;
@@ -191,7 +191,7 @@ pub fn layout(
 /// The page a signed-in reader gets when they open a workroom page: a 403
 /// that explains itself. `what_key` is the message naming what the page
 /// needed, e.g. `denied-need-curating`, which completes the sentence.
-pub fn access_denied(chrome: &Chrome, what_key: &str) -> Markup {
+pub fn access_denied(chrome: &Chrome, what_key: &str) -> Html {
     let l10n = &chrome.l10n;
     let what = l10n.tr(what_key);
     let body = html! {
@@ -207,7 +207,7 @@ pub fn access_denied(chrome: &Chrome, what_key: &str) -> Markup {
 /// query parser (AND-by-default, default fields, and the `field:` filters).
 /// The examples are query syntax and stay as written; each sentence around one
 /// is its own message, so no translated text carries markup.
-pub fn search_tips(l10n: &L10n) -> Markup {
+pub fn search_tips(l10n: &L10n) -> Html {
     let t = |key: &str| l10n.tr(key);
     html! {
         details.tips {
@@ -258,7 +258,7 @@ pub fn search_tips(l10n: &L10n) -> Markup {
 /// A card's representative image: the cached thumbnail, or a plain panel the
 /// same size, so a card without one still lines up with its neighbours. Not a
 /// coloured placeholder: a colour that means nothing reads as if it did.
-fn thumb_area(thumb: Option<&str>) -> Markup {
+fn thumb_area(thumb: Option<&str>) -> Html {
     html! {
         @match thumb {
             Some(src) => div.thumb { img src=(src) alt="" loading="lazy"; },
@@ -292,7 +292,7 @@ pub struct TimelineBar {
 /// `label` is the axis' name, already translated. `count_key` is a plural message
 /// (`$count`, `$shown`) naming what is counted, so each language chooses its own
 /// forms for "1 result" and "3 results".
-fn time_axis(bars: &[TimelineBar], l10n: &L10n, label: &str, count_key: &str) -> Markup {
+fn time_axis(bars: &[TimelineBar], l10n: &L10n, label: &str, count_key: &str) -> Html {
     html! {
         @if bars.len() >= 2 {
             div.timeline role="group" aria-label=(label) {
@@ -428,9 +428,9 @@ pub fn strings_json(l10n: &L10n, keys: &[&str]) -> String {
 /// the CSP forbids. maud escapes text, but `&` and `<` in JSON would then
 /// be entities a `<script>` never decodes, so the JSON goes in unescaped; that
 /// is safe because `strings_json` leaves no `<` in it.
-pub fn script_strings(l10n: &L10n, keys: &[&str]) -> Markup {
+pub fn script_strings(l10n: &L10n, keys: &[&str]) -> Html {
     html! {
-        script #i18n type="application/json" { (maud::PreEscaped(strings_json(l10n, keys))) }
+        script #i18n type="application/json" { (maud::Html::from_already_escaped(strings_json(l10n, keys))) }
     }
 }
 
@@ -443,7 +443,7 @@ pub struct FacetSection {
 
 /// Render a `.browse` block from facet sections (reused on detail pages). Empty
 /// sections render nothing.
-fn facet_browse(facets: &[FacetSection], l10n: &L10n) -> Markup {
+fn facet_browse(facets: &[FacetSection], l10n: &L10n) -> Html {
     html! {
         @if !facets.is_empty() {
             div.browse {
@@ -489,7 +489,7 @@ impl MetaRow {
     }
 }
 
-fn meta_table(rows: &[MetaRow]) -> Markup {
+fn meta_table(rows: &[MetaRow]) -> Html {
     html! {
         table.meta {
             @for r in rows {
@@ -505,7 +505,7 @@ fn meta_table(rows: &[MetaRow]) -> Markup {
 /// Every HTTP status code a crawl (or a collection's crawls) recorded, with
 /// its count, collapsed under the capture-quality summary, which names only
 /// the commonest failures. Nothing when there are no counts.
-fn status_codes(counts: &[(u16, u64)], l10n: &L10n) -> Markup {
+fn status_codes(counts: &[(u16, u64)], l10n: &L10n) -> Html {
     html! {
         @if !counts.is_empty() {
             details.status-codes {
@@ -523,7 +523,7 @@ fn status_codes(counts: &[(u16, u64)], l10n: &L10n) -> Markup {
 
 /// Where a crawl's WACZ lives, in words: stored in this archive's own
 /// folder, or streamed from a remote host at replay time.
-fn source_badge(remote: bool, l10n: &L10n) -> Markup {
+fn source_badge(remote: bool, l10n: &L10n) -> Html {
     if remote {
         html! {
             span.source-badge title=(l10n.tr("source-badge-remote-title")) {
