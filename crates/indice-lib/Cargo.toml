@@ -56,7 +56,7 @@ version = "3"
 
 [dev-dependencies]
 # Brotli-encodes test bodies. Already in the tree through tower-http.
-brotli = "8"
+brotli = "9"
 # The catalogs' syntax tree, so a test can compare each message's `$variables`
 # across languages. Already in the tree through fluent-bundle.
 fluent-syntax = "0.12"
