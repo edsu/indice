@@ -62,11 +62,7 @@ pub fn decode<'a>(
             // bare stream, which browsers accept too.
             "deflate" if is_zlib(b) => inflate(b, flate2::read::ZlibDecoder::new, limit),
             "deflate" => inflate(b, flate2::read::DeflateDecoder::new, limit),
-            "br" => inflate(
-                b,
-                |r| brotli_decompressor::Decompressor::new(r, 4096),
-                limit,
-            ),
+            "br" => inflate(b, brotli_decoder, limit),
             _ => None,
         };
         match inflated {
@@ -133,6 +129,23 @@ impl Read for Watched<'_> {
         }
         Ok(n)
     }
+}
+
+/// A brotli decoder for RFC 7932's format only. brotli-decompressor also
+/// accepts the large-window format unless told not to, and a large-window
+/// header can ask for a window of up to 1 GiB, which the decoder allocates
+/// before reading any more of the body. The `limit` on what is inflated comes
+/// too late to stop it. Browsers don't accept large-window brotli as `br`, so
+/// no page replays from it either; refused, it is a body that won't decode.
+fn brotli_decoder(r: Watched<'_>) -> brotli_decompressor::Decompressor<Watched<'_>> {
+    let mut d = brotli_decompressor::Decompressor::new(r, 4096);
+    let set = d.set_parameter(
+        brotli_decompressor::BrotliDecoderParameter::BROTLI_DECODER_PARAM_LARGE_WINDOW,
+        0,
+    );
+    // Refused only once decoding has begun.
+    debug_assert!(set);
+    d
 }
 
 /// Whether `b` starts with a zlib header (RFC 1950): the deflate method, and
@@ -206,9 +219,14 @@ mod tests {
     }
 
     fn brotli(b: &[u8]) -> Vec<u8> {
+        brotli_window(b, 22)
+    }
+
+    /// `b` brotli-encoded with a window of 2^`lgwin` bytes.
+    fn brotli_window(b: &[u8], lgwin: u32) -> Vec<u8> {
         let mut out = Vec::new();
         {
-            let mut w = ::brotli::CompressorWriter::new(&mut out, 4096, 5, 22);
+            let mut w = ::brotli::CompressorWriter::new(&mut out, 4096, 5, lgwin);
             w.write_all(b).unwrap();
         }
         out
@@ -359,5 +377,31 @@ mod tests {
         assert_eq!(err("br", PAGE), "br");
         // Not one indice knows.
         assert_eq!(err("zstd", &gzip(PAGE)), "zstd");
+    }
+
+    /// A brotli stream in the large-window format is not decoded. Its header
+    /// can ask for a window of up to 1 GiB, which the decoder allocates before
+    /// reading anything else, so a body of a few bytes could take that much
+    /// memory. RFC 7932's brotli, which is what browsers accept as `br`, has a
+    /// window of at most 16 MiB.
+    #[test]
+    fn a_large_window_brotli_body_is_not_decoded() {
+        let params = ::brotli::enc::BrotliEncoderParams {
+            large_window: true,
+            lgwin: 18,
+            ..Default::default()
+        };
+        let mut body = Vec::new();
+        ::brotli::enc::BrotliCompress(&mut &PAGE[..], &mut body, &params).unwrap();
+        // The large-window format's marker, in place of the window size.
+        assert_eq!(body[0] & 0x7f, 0x11);
+
+        let refused = decode(&headers(&[("Content-Encoding", "br")]), &body, 1 << 20).unwrap_err();
+        assert_eq!(refused.encoding, "br");
+        // The standard format still decodes, at its largest window.
+        assert_eq!(
+            decoded(&[("Content-Encoding", "br")], &brotli_window(PAGE, 24)),
+            PAGE
+        );
     }
 }
