@@ -782,3 +782,33 @@ async fn only_the_current_manifest_is_served() {
         }
     }
 }
+
+/// A collection set to search every file (`replay_search_all`) is served
+/// without a `pagesQueryUrl`, so wabac opens every member and finds a
+/// stylesheet or script wherever it is, instead of in the page's own file
+/// and the first three by name. Flipping the setting gives a new address,
+/// since a reader's browser keeps the manifest it stored under the old one.
+#[tokio::test]
+async fn a_collection_that_searches_every_file_has_no_pages_lookup() {
+    let (tmp, id) = home_with_collection();
+    let before = manifest_path(tmp.path(), &id).await;
+    let (_, json) = get_json(public_router(tmp.path()), &before).await;
+    assert_eq!(json["pagesQueryUrl"], format!("/collection/{id}/pages"));
+
+    let search_all = |on| indice_lib::collections::CollectionFields {
+        replay_search_all: Some(on),
+        ..Default::default()
+    };
+    indice_lib::index::set_collection(tmp.path(), "Test Collection", &search_all(true), None)
+        .unwrap();
+    let after = manifest_path(tmp.path(), &id).await;
+    assert_ne!(after, before, "the setting is part of the version");
+    let (status, json) = get_json(public_router(tmp.path()), &after).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json.get("pagesQueryUrl").is_none(), "{json}");
+    assert_eq!(json["resources"].as_array().unwrap().len(), 2);
+
+    indice_lib::index::set_collection(tmp.path(), "Test Collection", &search_all(false), None)
+        .unwrap();
+    assert_eq!(manifest_path(tmp.path(), &id).await, before);
+}

@@ -522,6 +522,7 @@ pub fn collection_fields(c: &Collection) -> crate::collections::CollectionFields
         subjects,
         curator: None,
         drafted: None,
+        replay_search_all: None,
     }
 }
 

@@ -447,6 +447,13 @@ pub struct Collection {
     /// curator's own; see [`Drafted`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drafted: Option<Drafted>,
+
+    /// Replay looks in every file of the collection for a resource a page's
+    /// own file lacks, instead of in the few that ReplayWeb.page picks (see
+    /// `collection_replay_json`). Everything is found, at the cost of a
+    /// slower first page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_search_all: bool,
 }
 
 /// Which of a finding aid's fields still hold a language model's drafted
@@ -810,6 +817,8 @@ pub struct CollectionFields {
     /// Fields this edit sets to a model's drafted text, unedited. Merged into
     /// the collection's record by [`Self::apply_to`], not replacing it.
     pub drafted: Option<Drafted>,
+    /// [`Collection::replay_search_all`], when this edit sets it.
+    pub replay_search_all: Option<bool>,
 }
 
 impl CollectionFields {
@@ -823,6 +832,7 @@ impl CollectionFields {
             && self.subjects.is_none()
             && self.narrative.is_none()
             && self.drafted.is_none()
+            && self.replay_search_all.is_none()
     }
 
     /// Overwrite `c`'s fields for each value that is `Some` (leave the rest),
@@ -850,6 +860,9 @@ impl CollectionFields {
         }
         if self.narrative.is_some() {
             c.narrative = self.narrative.clone();
+        }
+        if let Some(on) = self.replay_search_all {
+            c.replay_search_all = on;
         }
         c.drafted = self.merge_drafted(&before, c);
     }
@@ -974,6 +987,9 @@ struct FrontMatter {
     // for the curator to fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drafted: Option<Drafted>,
+    // A replay setting, not description: written only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replay_search_all: bool,
 }
 
 /// A validated collection id (slug).
@@ -1236,6 +1252,7 @@ fn parse_finding_aid(id: &CollectionId, text: &str) -> Result<Collection> {
         subjects: fm.subjects,
         narrative,
         drafted: fm.drafted,
+        replay_search_all: fm.replay_search_all,
     })
 }
 
@@ -1281,6 +1298,7 @@ pub fn write_finding_aid(home: &Path, c: &Collection) -> Result<()> {
         subjects: c.subjects.clone(),
         curator: c.curator.clone(),
         drafted: c.drafted.clone(),
+        replay_search_all: c.replay_search_all,
     };
     let yaml = serde_saphyr::to_string(&fm).context("serializing YAML front-matter")?;
     let mut out = String::from("---\n");
@@ -1890,6 +1908,31 @@ mod tests {
         let out = std::fs::read_to_string(collection_dir(tmp.path(), &none.id).join("README.md"))
             .unwrap();
         assert!(!out.contains("created_by"), "{out}");
+    }
+
+    #[test]
+    fn search_every_file_is_written_only_when_on() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let readme = |c: &Collection| {
+            write_finding_aid(tmp.path(), c).unwrap();
+            std::fs::read_to_string(collection_dir(tmp.path(), &c.id).join("README.md")).unwrap()
+        };
+        let mut c = Collection {
+            id: cid("epa"),
+            name: "EPA".into(),
+            replay_search_all: true,
+            ..Default::default()
+        };
+        let text = readme(&c);
+        assert!(text.contains("replay_search_all: true"), "{text}");
+        assert!(parse_finding_aid(&c.id, &text).unwrap().replay_search_all);
+
+        // Off is the default and isn't written, so finding aids that never
+        // set it don't change.
+        c.replay_search_all = false;
+        let text = readme(&c);
+        assert!(!text.contains("replay_search_all"), "{text}");
+        assert!(!parse_finding_aid(&c.id, &text).unwrap().replay_search_all);
     }
 
     #[test]

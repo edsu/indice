@@ -279,7 +279,7 @@ pub(super) async fn crawl_replay_json(
     replay_manifest(
         &crawl_file_names(&files),
         &presigned,
-        format!("/crawl/{}/pages", url_encode(&w.id)),
+        Some(format!("/crawl/{}/pages", url_encode(&w.id))),
         // English: the manifest is read by ReplayWeb.page on the replay origin,
         // which answers the same bytes to every reader.
         &w.display_name(),

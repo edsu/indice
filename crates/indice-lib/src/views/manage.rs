@@ -60,6 +60,8 @@ pub struct CollectionFormData {
     pub rights: String,
     pub subjects: String,
     pub narrative: String,
+    /// Replay searches every file of the collection for a page's resources.
+    pub replay_search_all: bool,
     pub editing: bool,
     /// The model the Draft button uses, when one is configured.
     pub drafting: Option<DraftingInfo>,
@@ -255,6 +257,10 @@ pub fn collection_form(form: &CollectionFormData, chrome: &Chrome) -> Html {
                 textarea name="narrative" rows="8" { (form.narrative) }
             }
             (draft_suggestion(form.draft.as_ref(), "narrative", l10n))
+            label.form-check {
+                input type="checkbox" name="replay_search_all" checked[form.replay_search_all];
+                span { (t("form-label-replay-search-all")) span.hint { (t("form-hint-replay-search-all")) } }
+            }
             div.form-actions {
                 button.btn type="submit" { @if form.editing { (t("form-save")) } @else { (t("form-create")) } }
                 @if let (true, Some(m)) = (form.editing, &form.drafting) {
