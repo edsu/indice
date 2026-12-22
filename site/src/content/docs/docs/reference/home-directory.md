@@ -23,7 +23,7 @@ A **remote** WACZ indexed by URL is *not* copied here by default; indice streams
 
 This is the curatorial layer: plain files a person writes, meant for version control.
 
-- **`collections/<slug>/README.md`** is the collection's **finding aid**: a small YAML front-matter block (creator, dates, rights, subjects) followed by a Markdown narrative (scope & content, custodial history, and so on). indice writes it from [`indice collection set`](/docs/reference/cli/) or the workroom's [Edit collection](/docs/guides/manage/) form. It's plain Markdown, so you can also edit it by hand in any editor and review the change as a diff.
+- **`collections/<slug>/README.md`** is the collection's **finding aid**: a small YAML front-matter block (creator, dates, rights, subjects) followed by a Markdown narrative (scope & content, custodial history, and so on). indice writes it from [`indice collection set`](/docs/reference/cli/) or the workroom's [Edit collection](/docs/guides/manage/) form. It's plain Markdown, so you can also edit it by hand in any editor and review the change as a diff. A `replay_search_all: true` line in the front matter is the Edit form's [Search every file when replaying](/docs/guides/manage/#search-every-file-when-replaying) setting; it's written only when on.
 - **`collections/<slug>/crawls/<id>.md`** is an optional per-crawl note (via `indice crawl set <id> --note`, or by hand).
 - **Thumbnails / images.** A pinned collection or crawl image lives here too, so it survives reindexing.
 

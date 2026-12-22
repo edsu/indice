@@ -3386,3 +3386,55 @@ async fn a_botched_draft_is_an_error_and_saves_nothing() {
         server.abort();
     }
 }
+
+/// The collection editor's "search every file" box sets the collection's
+/// `replay_search_all`, shows ticked when it is on, and turns it off when
+/// the form is saved unticked (a browser posts nothing for an unticked box).
+#[tokio::test]
+async fn the_collection_editor_sets_search_every_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (base, server) = serve(tmp.path().to_path_buf(), local_access()).await;
+    let post = |body: &'static str| {
+        let url = format!("{base}/api/collections");
+        tokio::task::spawn_blocking(move || {
+            agent()
+                .post(&url)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .send(body)
+                .unwrap()
+                .status()
+                .as_u16()
+        })
+    };
+    let search_all = || {
+        indice_lib::collections::Manifest::open(&tmp.path().join("index"))
+            .unwrap()
+            .collections
+            .iter()
+            .find(|c| c.name == "Demo")
+            .expect("collection persisted")
+            .replay_search_all
+    };
+
+    assert_eq!(post("name=Demo&replay_search_all=on").await.unwrap(), 200);
+    assert!(search_all());
+    let (_, edit) = get(format!("{base}/manage/edit/demo")).await;
+    let input = edit
+        .split("<input")
+        .find(|i| i.contains(r#"name="replay_search_all""#))
+        .expect("the editor has the box");
+    assert!(input.contains("checked"), "{input}");
+
+    assert_eq!(post("name=Demo&description=Edited").await.unwrap(), 200);
+    assert!(!search_all(), "saved unticked, it is off");
+    let (_, edit) = get(format!("{base}/manage/edit/demo")).await;
+    let input = edit
+        .split("<input")
+        .find(|i| i.contains(r#"name="replay_search_all""#))
+        .unwrap();
+    assert!(
+        !input.split('>').next().unwrap().contains("checked"),
+        "{input}"
+    );
+    server.abort();
+}

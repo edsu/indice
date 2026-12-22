@@ -338,6 +338,7 @@ indice collection set [OPTIONS] <NAME>
 | `--narrative <MD>` | The Scope &amp; Content / provenance narrative, as inline Markdown |
 | `--narrative-file <FILE>` | Read that narrative from a file (`-` for stdin) |
 | `--thumbnail <FILE>` | Pin a representative image for the collection (PNG/JPEG/WebP/GIF), committed under the collection |
+| `--replay-search-all <true\|false>` | Whether replay [searches every file](/docs/guides/manage/#search-every-file-when-replaying) of the collection for a page's stylesheets, scripts and images |
 
 `<NAME>` is the collection name; its id is a slug of it.
 

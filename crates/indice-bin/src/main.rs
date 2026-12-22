@@ -669,6 +669,12 @@ enum CollectionCmd {
         #[arg(long, value_name = "FILE")]
         narrative_file: Option<PathBuf>,
 
+        /// Replay looks for a page's stylesheets, scripts and images in every
+        /// file of the collection, not just the few ReplayWeb.page picks:
+        /// everything is found, but the first page is slower.
+        #[arg(long, value_name = "true|false")]
+        replay_search_all: Option<bool>,
+
         /// indice home directory (holds archive/ and index/).
         #[arg(long, default_value = ".")]
         home: PathBuf,
@@ -1526,6 +1532,7 @@ async fn run(cli: Cli) -> Result<()> {
                 narrative,
                 narrative_file,
                 thumbnail,
+                replay_search_all,
                 home,
             } => {
                 let narrative = match narrative_file {
@@ -1543,6 +1550,7 @@ async fn run(cli: Cli) -> Result<()> {
                     subjects: (!subjects.is_empty()).then_some(subjects),
                     narrative,
                     drafted: None,
+                    replay_search_all,
                 };
                 // No request identity on the CLI; the edit is recorded as
                 // unattributed rather than credited to an invented user.

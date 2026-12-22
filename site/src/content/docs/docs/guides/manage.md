@@ -16,13 +16,19 @@ On a workstation that is the whole setup. Whoever reaches the port is the operat
 What the controls are:
 
 - **The homepage.** Its collection list gains a **+ New collection** button, and each card an **Edit** affordance. An empty instance shows "add your first archive."
-- **Each collection page** gains **Edit collection** (the finding-aid form: description, creator, dates, rights, subjects, narrative) and **+ Add crawls**. If a language model is configured, the form can [draft a description](/docs/guides/drafting/) for you to review.
+- **Each collection page** gains **Edit collection** (the finding-aid form: description, creator, dates, rights, subjects, narrative) and **+ Add crawls**. If a language model is configured, the form can [draft a description](/docs/guides/drafting/) for you to review. The form also has a **Search every file when replaying** box; see below.
 - **Add crawls** (the accession desk). Upload a `.wacz` from your computer, or give indice an `http(s)://` URL. Indexing runs in the background with live progress; when it finishes the crawl is searchable immediately (the server hot-reloads its reader, so no restart is needed). Uploaded files are copied into `<home>/archive/`; a URL is streamed in place. Admins also get a Browsertrix or Archive-It source tab when the server has that service's credentials: browse the configured account and pick crawls to import, with the same live progress. These act through the server's own credentials, so curators don't see them.
 - **The replay viewer** gains a **Notes** panel for [annotating](/docs/guides/annotations/) a page or a selected passage. Notes are public to read but only signed-in users can write them.
 
 ![The Edit collection finding-aid form: name (fixed), description, creator, dates, curator, rights, comma-separated subjects, and a Markdown narrative field, with a Save changes button](../../../../assets/docs/edit-collection.png)
 
 ![The Add crawls accession desk: a collection selector and source tabs (Upload, URL, Browsertrix, and Archive-It) with an upload field under the Upload tab](../../../../assets/docs/add-crawls.png)
+
+### Search every file when replaying
+
+When a page is replayed, its stylesheets, scripts and images are often in a different WACZ from the page itself. For a collection, ReplayWeb.page looks for them in the page's own file and then in at most three others, so in a collection of many files some pages replay unstyled or with images missing.
+
+Ticking **Search every file when replaying** on the collection's Edit form makes replay look in every file of the collection instead. Everything that was archived is found, but the first page a reader opens takes longer, because ReplayWeb.page opens every file before showing it: about 20 seconds for a 14-file collection streamed from cloud storage. Later pages in the same visit are quicker. Turn it on for a collection whose pages replay unstyled, and leave it off for one with many files that replays well.
 
 :::note[Adding by reference means a URL]
 The accession desk takes an `http(s)://` URL, not a path on the server's disk, in either shape.

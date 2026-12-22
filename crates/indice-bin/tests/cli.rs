@@ -116,3 +116,30 @@ fn config_offers_the_web_archive_section() {
         "{stdout}"
     );
 }
+
+/// `collection set --replay-search-all true|false` turns the collection's
+/// "search every file when replaying" setting on and off, and leaving the
+/// option out leaves it as it was.
+#[test]
+fn collection_set_turns_search_every_file_on_and_off() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let set = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_indice"))
+            .args(["collection", "set", "Demo"])
+            .args(extra)
+            .arg("--home")
+            .arg(tmp.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let readme = tmp.path().join("collections/demo/README.md");
+        std::fs::read_to_string(readme).unwrap()
+    };
+    assert!(set(&["--replay-search-all", "true"]).contains("replay_search_all: true"));
+    assert!(set(&["--rights", "CC0"]).contains("replay_search_all: true"));
+    assert!(!set(&["--replay-search-all", "false"]).contains("replay_search_all"));
+}

@@ -874,6 +874,7 @@ pub(super) async fn edit_collection_form(
         rights: c.rights.clone().unwrap_or_default(),
         subjects: c.subjects.join(", "),
         narrative: c.narrative.clone().unwrap_or_default(),
+        replay_search_all: c.replay_search_all,
         editing: true,
         drafting: drafting_info(&state),
         ..Default::default()
@@ -947,6 +948,7 @@ fn form_data(state: &AppState, id: &str, form: &CollectionForm) -> views::Collec
         rights: form.rights.clone(),
         subjects: form.subjects.clone(),
         narrative: form.narrative.clone(),
+        replay_search_all: form.replay_search_all.is_some(),
         editing: true,
         drafting: drafting_info(state),
         ..Default::default()
@@ -1267,6 +1269,9 @@ pub(super) struct CollectionForm {
     subjects: String,
     #[serde(default)]
     narrative: String,
+    /// "Search every file when replaying": present (`on`) only when ticked.
+    #[serde(default)]
+    replay_search_all: Option<String>,
     // A draft, carried through the editor after the Draft button: which model
     // made it, the text it drafted for each field (`draft_*`), and which
     // written fields the curator chose to replace with it (`use_draft_*`).
@@ -1410,6 +1415,9 @@ pub(super) async fn create_collection(
         subjects: (!subjects.is_empty()).then_some(subjects),
         narrative: field_opt(&form.narrative),
         drafted,
+        // The form always shows the box, and a browser posts nothing for one
+        // left unticked, so its absence means off.
+        replay_search_all: Some(form.replay_search_all.is_some()),
     };
     let actor = curator.principal().id().clone();
     let state = state.clone();

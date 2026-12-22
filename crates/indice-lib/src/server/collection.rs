@@ -498,10 +498,14 @@ pub(super) async fn collection_replay_json(
         .map(|w| (w.id.clone(), w))
         .collect();
     let waczs: Vec<&Wacz> = files.iter().map(|(_, w)| *w).collect();
+    // Searching every file means no pages lookup: given one, wabac looks for
+    // a resource the page's file lacks in at most three others.
+    let pages_url =
+        (!c.replay_search_all).then(|| format!("/collection/{}/pages", url_encode(&c.id)));
     replay_manifest(
         &files,
         &super::presigned::cached_urls(&state.presigned, &waczs),
-        format!("/collection/{}/pages", url_encode(&c.id)),
+        pages_url,
         &c.name,
         c.description.as_deref(),
     )
@@ -524,9 +528,11 @@ pub(super) fn collection_replay_source(manifest: &Manifest, id: &str) -> String 
 }
 
 /// The first 16 hex digits of a SHA-256 of the collection's members, each by
-/// its id and its file's hash, in id order. The hash is there because
-/// ReplayWeb.page never rereads a file it already holds under a name, so a
-/// file replaced under the same id needs a new version too.
+/// its id and its file's hash, in id order, and of whether it searches every
+/// file. The hash is there because ReplayWeb.page never rereads a file it
+/// already holds under a name, so a file replaced under the same id needs a
+/// new version too; the setting, because it changes the manifest a reader's
+/// browser would otherwise keep.
 fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
     use sha2::Digest;
     let mut members: Vec<(&str, &str)> = manifest
@@ -542,6 +548,14 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
         hash.update(sha256.as_bytes());
         hash.update(b"\n");
     }
+    // After the members, in a line no member's can be (theirs hold a space).
+    // Only when on, so the collections that don't use it keep their version.
+    if manifest
+        .collection_by_id(id)
+        .is_some_and(|c| c.replay_search_all)
+    {
+        hash.update(b"search-all\n");
+    }
     hash.finalize()[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -554,7 +568,9 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
 /// Each file is listed under the name paired with it, which the pages
 /// endpoint at `pages_url` returns as `filename`, so wabac can match a
 /// looked-up page to its member: a collection names a file by its WACZ id, a
-/// crawl by its place in the crawl (`crawl_file_names`). `hash` carries the
+/// crawl by its place in the crawl (`crawl_file_names`). With no `pages_url`
+/// the manifest has no pages lookup, and wabac searches every file (a
+/// collection's `replay_search_all`). `hash` carries the
 /// `sha256:` prefix wabac expects.
 ///
 /// A streamed Browsertrix file's `path` is its URL in `presigned`, by source
@@ -567,7 +583,7 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
 pub(super) fn replay_manifest(
     files: &[(String, &Wacz)],
     presigned: &HashMap<String, String>,
-    pages_url: String,
+    pages_url: Option<String>,
     title: &str,
     desc: Option<&str>,
 ) -> Response {
@@ -621,21 +637,24 @@ pub(super) fn replay_manifest(
     if resources.is_empty() {
         return (StatusCode::NOT_FOUND, "nothing to replay").into_response();
     }
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "resources": resources,
-        // Where wabac asks which member holds a page (`collection_pages`).
-        // Without it, wabac opens and indexes every member WACZ before it can
-        // show any page: for a collection of streamed crawls, hundreds of
-        // remote reads. With it, wabac opens only the member that holds the
-        // page being read. Top-level, not under `metadata`, because that is
-        // where wabac's `loadFromJSON` reads it. Relative, so it resolves on
-        // whichever origin serves replay.
-        "pagesQueryUrl": pages_url,
         "metadata": {
             "title": title,
             "desc": desc,
         },
     });
+    // Where wabac asks which member holds a page (`collection_pages`).
+    // Without it, wabac opens and indexes every member WACZ before it can
+    // show any page: for a collection of streamed crawls, hundreds of remote
+    // reads. With it, wabac opens only the member that holds the page being
+    // read, and looks for a resource that member lacks in at most three
+    // others. Top-level, not under `metadata`, because that is where wabac's
+    // `loadFromJSON` reads it. Relative, so it resolves on whichever origin
+    // serves replay.
+    if let Some(url) = pages_url {
+        body["pagesQueryUrl"] = serde_json::Value::String(url);
+    }
     (
         StatusCode::OK,
         [(axum::http::header::CACHE_CONTROL, "no-store")],

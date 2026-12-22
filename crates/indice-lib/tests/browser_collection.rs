@@ -304,11 +304,9 @@ async fn collection_replay_follows_a_redirect_through_the_lookup() {
 /// wrote into another of the crawl's WACZs.
 ///
 /// As in a real crawl, the stylesheet is in the crawl's first file, with its
-/// seed page, and the page is in a later one. Three more files hold neither.
-/// For a resource its page's file lacks, wabac tries the first three files by
-/// name in sorted order, so the first file is given the id that sorts last:
-/// only the crawl's manifest naming its files in the crawl's order puts it
-/// among the three.
+/// seed page, and the page is in a later one ([`split_crawl`]): only the
+/// crawl's manifest naming its files in the crawl's order puts the first
+/// among the three files wabac tries.
 ///
 /// The same browser first replays the page as a crawl of one file, where the
 /// stylesheet is missing, and then as one Browsertrix crawl. The second
@@ -317,8 +315,50 @@ async fn collection_replay_follows_a_redirect_through_the_lookup() {
 #[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
 async fn a_crawls_page_replays_with_a_stylesheet_from_another_of_its_files() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let coll = "Split Crawl";
-    let warcs = tmp.path().join("warcs");
+    let ids = split_crawl(tmp.path(), "Split Crawl");
+    // The manifest is read per request, so each rewrite takes effect at once.
+    let waczs = tmp.path().join("index").join("waczs.json");
+    let rewrite = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&waczs).unwrap()).unwrap();
+        v.as_array_mut().unwrap().iter_mut().for_each(f);
+        std::fs::write(&waczs, serde_json::to_vec(&v).unwrap()).unwrap();
+    };
+    let page_file = &ids["later"];
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+    let viewer = format!("http://{addr}/crawl/{page_file}/20250125223202/{PAGE}");
+    let driver = connect_driver().await;
+
+    let alone = probe_color(&driver, &viewer).await;
+    rewrite(&|w| {
+        w["browsertrix"] = serde_json::json!({
+            "host": "https://app.browsertrix.com",
+            "item_id": "manual-20250125223202-f7a72d33-167",
+        });
+    });
+    let together = probe_color(&driver, &viewer).await;
+    let _ = driver.quit().await;
+    server.abort();
+
+    let alone = alone.unwrap();
+    assert_ne!(alone, STYLED, "one file holds no stylesheet to apply");
+    assert_eq!(together.unwrap(), STYLED, "the crawl's first file was read");
+}
+
+/// Index into collection `coll` at `home` five WACZs of one crawl, as
+/// Browsertrix splits one: "first" holds the seed page and its stylesheet,
+/// "later" holds [`PAGE`], which uses that stylesheet, and three more hold
+/// neither. Returns each file's WACZ id by name.
+///
+/// For a resource its page's file lacks, wabac tries the first three files
+/// by name in sorted order, so the first file is given the id that sorts
+/// last (`ffffffff`): only a manifest that names the files otherwise puts
+/// it among the three.
+fn split_crawl(
+    home: &std::path::Path,
+    coll: &str,
+) -> std::collections::HashMap<&'static str, String> {
+    let warcs = home.join("warcs");
     std::fs::create_dir_all(&warcs).unwrap();
     let mut files: Vec<(&str, String)> = vec![
         (
@@ -367,20 +407,19 @@ async fn a_crawls_page_replays_with_a_stylesheet_from_another_of_its_files() {
         let built = indice_lib::wacz_build::build_wacz(
             &[warc],
             &indice_lib::wacz_build::WaczBuildMeta::default(),
-            &tmp.path().join("archive"),
+            &home.join("archive"),
             name,
         )
         .unwrap();
-        indice_lib::index::index_path(&built.path, tmp.path(), None, coll).unwrap();
-        let manifest = indice_lib::collections::Manifest::open(&tmp.path().join("index")).unwrap();
+        indice_lib::index::index_path(&built.path, home, None, coll).unwrap();
+        let manifest = indice_lib::collections::Manifest::open(&home.join("index")).unwrap();
         let w = manifest
             .waczs
             .iter()
             .find(|w| w.source.location().ends_with(&format!("/{name}.wacz")));
         ids.insert(*name, w.unwrap().id.clone());
     }
-    // The manifest is read per request, so each rewrite takes effect at once.
-    let waczs = tmp.path().join("index").join("waczs.json");
+    let waczs = home.join("index").join("waczs.json");
     let rewrite = |f: &dyn Fn(&mut serde_json::Value)| {
         let mut v: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&waczs).unwrap()).unwrap();
@@ -393,25 +432,46 @@ async fn a_crawls_page_replays_with_a_stylesheet_from_another_of_its_files() {
             w["id"] = serde_json::json!("ffffffff");
         }
     });
-    let page_file = &ids["later"];
+    ids.insert("first", "ffffffff".to_string());
+    ids
+}
+
+/// A collection set to search every file replays a page with a stylesheet
+/// from a file that isn't among the three wabac would otherwise try.
+///
+/// The five files of [`split_crawl`] are five crawls of one file in the
+/// collection, so the stylesheet's file is neither the page's own nor among
+/// the first three by id. The same browser replays the page before and after
+/// the setting is turned on; the setting is part of the manifest's version,
+/// so the second replay reads a fresh manifest rather than the stored one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn a_collection_that_searches_every_file_finds_a_stylesheet_in_any_of_them() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let coll = "Split Crawl";
+    split_crawl(tmp.path(), coll);
+    let id = indice_lib::collections::slugify(coll);
     let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
-    let viewer = format!("http://{addr}/crawl/{page_file}/20250125223202/{PAGE}");
+    let viewer = format!("http://{addr}/collection/{id}/20250125223202/{PAGE}");
     let driver = connect_driver().await;
 
-    let alone = probe_color(&driver, &viewer).await;
-    rewrite(&|w| {
-        w["browsertrix"] = serde_json::json!({
-            "host": "https://app.browsertrix.com",
-            "item_id": "manual-20250125223202-f7a72d33-167",
-        });
-    });
-    let together = probe_color(&driver, &viewer).await;
+    let looked_up = probe_color(&driver, &viewer).await;
+    indice_lib::index::set_collection(
+        tmp.path(),
+        coll,
+        &indice_lib::collections::CollectionFields {
+            replay_search_all: Some(true),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let searched = probe_color(&driver, &viewer).await;
     let _ = driver.quit().await;
     server.abort();
 
-    let alone = alone.unwrap();
-    assert_ne!(alone, STYLED, "one file holds no stylesheet to apply");
-    assert_eq!(together.unwrap(), STYLED, "the crawl's first file was read");
+    assert_ne!(looked_up.unwrap(), STYLED, "not among the files tried");
+    assert_eq!(searched.unwrap(), STYLED, "every file was searched");
 }
 
 /// A streamed Browsertrix crawl replays on a reader's later visit, after the
