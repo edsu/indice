@@ -36,7 +36,7 @@ h2 { font-size: var(--t-xl); border-bottom: 1px solid var(--rule); padding-botto
 .missing { color: var(--danger); }
 
 /* The one label style: what a group of values is, above the values. */
-.eyebrow, .browse-group h3, .facet-group h3, .manage-form label > span:first-child, .bx-mode legend { font-size: var(--t-sm); color: var(--muted); font-weight: var(--w-bold); }
+.eyebrow, .browse-group h3, .facet-group h3, .manage-form label > span:first-child, .manage-form .form-check > span, .bx-mode legend { font-size: var(--t-sm); color: var(--muted); font-weight: var(--w-bold); }
 
 /* ── Unified app header (full-bleed). One bar on every page; in the workroom
    it becomes a manila band with a top rule and gains the Manage chip and the

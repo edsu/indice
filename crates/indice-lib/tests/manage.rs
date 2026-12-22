@@ -3416,25 +3416,24 @@ async fn the_collection_editor_sets_search_every_file() {
             .replay_search_all
     };
 
+    // The box's own `<input …>` tag on the editor page.
+    let the_box = || async {
+        let (_, edit) = get(format!("{base}/manage/edit/demo")).await;
+        edit.split("<input")
+            .find(|i| i.contains(r#"name="replay_search_all""#))
+            .and_then(|i| i.split('>').next())
+            .expect("the editor has the box")
+            .to_string()
+    };
+
     assert_eq!(post("name=Demo&replay_search_all=on").await.unwrap(), 200);
     assert!(search_all());
-    let (_, edit) = get(format!("{base}/manage/edit/demo")).await;
-    let input = edit
-        .split("<input")
-        .find(|i| i.contains(r#"name="replay_search_all""#))
-        .expect("the editor has the box");
-    assert!(input.contains("checked"), "{input}");
+    let tag = the_box().await;
+    assert!(tag.contains("checked"), "{tag}");
 
     assert_eq!(post("name=Demo&description=Edited").await.unwrap(), 200);
     assert!(!search_all(), "saved unticked, it is off");
-    let (_, edit) = get(format!("{base}/manage/edit/demo")).await;
-    let input = edit
-        .split("<input")
-        .find(|i| i.contains(r#"name="replay_search_all""#))
-        .unwrap();
-    assert!(
-        !input.split('>').next().unwrap().contains("checked"),
-        "{input}"
-    );
+    let tag = the_box().await;
+    assert!(!tag.contains("checked"), "{tag}");
     server.abort();
 }
