@@ -276,8 +276,18 @@ pub(super) async fn crawl_replay_json(
         Some(resolver) => super::presigned::urls_for(&state.presigned, resolver, &files).await,
         None => HashMap::new(),
     };
+    // Each file is its own crawl to wabac, which then tries the first three
+    // by name for a resource a page's file lacks: the crawl's first files.
+    let named: Vec<ReplayFile> = crawl_file_names(&files)
+        .into_iter()
+        .map(|(name, wacz)| ReplayFile {
+            crawl: name.clone(),
+            name,
+            wacz,
+        })
+        .collect();
     replay_manifest(
-        &crawl_file_names(&files),
+        &named,
         &presigned,
         Some(format!("/crawl/{}/pages", url_encode(&w.id))),
         // English: the manifest is read by ReplayWeb.page on the replay origin,

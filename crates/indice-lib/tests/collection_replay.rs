@@ -812,3 +812,122 @@ async fn a_collection_that_searches_every_file_has_no_pages_lookup() {
         .unwrap();
     assert_eq!(manifest_path(tmp.path(), &id).await, before);
 }
+
+// ── A collection holding a crawl written into several WACZs ──────────────────
+
+/// Each crawl's earliest file, by the id of each of its files, as the
+/// manifest groups them (`Manifest::crawl_files`).
+fn first_files(home: &Path, id: &str) -> std::collections::HashMap<String, String> {
+    let manifest = indice_lib::collections::Manifest::open(&home.join("index")).unwrap();
+    manifest
+        .members_of(id)
+        .map(|w| (w.id.clone(), manifest.crawl_files(w)[0].id.clone()))
+        .collect()
+}
+
+/// In a collection's manifest, the files of one crawl share the crawl's
+/// `crawlId`, the id of its earliest file, so wabac can tell they belong
+/// together. A crawl of one file is still named by its own id, and the
+/// collection's version changes when its members are grouped differently.
+#[tokio::test]
+async fn a_collection_names_a_crawls_files_by_the_crawl() {
+    let (tmp, id) = home_with_collection();
+    let before = manifest_path(tmp.path(), &id).await;
+    let (_, json) = get_json(public_router(tmp.path()), &before).await;
+    for r in json["resources"].as_array().unwrap() {
+        assert_eq!(r["crawlId"], r["name"], "a crawl of one file: {json}");
+    }
+
+    make_one_browsertrix_crawl(tmp.path());
+    let first = first_files(tmp.path(), &id);
+    let after = manifest_path(tmp.path(), &id).await;
+    assert_ne!(after, before, "how the files group is part of the version");
+    let (status, json) = get_json(public_router(tmp.path()), &after).await;
+    assert_eq!(status, StatusCode::OK);
+    let resources = json["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 2);
+    for r in resources {
+        let name = r["name"].as_str().unwrap();
+        assert_eq!(r["crawlId"], first[name].as_str(), "{json}");
+    }
+}
+
+/// A collection's answer to a URL lookup also names, after the pages it
+/// found, a page in each of the first files of the crawl they're in, as one
+/// of that crawl's seed pages. wabac records a crawl's seed files from such
+/// items, and looks there for a resource a page's own file lacks, as the
+/// crawl's own replay does. None of them is a page of the URL looked up,
+/// which wabac would take as another file holding it.
+#[tokio::test]
+async fn a_collection_lookup_names_the_first_files_of_the_pages_crawl() {
+    let (tmp, id) = home_with_collection();
+    let (gh, _) = member_ids(tmp.path(), &id);
+    let lookup = format!("/collection/{id}/pages?url={GH_PAGE}");
+    let (_, json) = get_json(public_router(tmp.path()), &lookup).await;
+    let items = json["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(
+        items.iter().all(|it| it.get("isSeed").is_none()),
+        "a crawl of one file names no other: {json}"
+    );
+
+    make_one_browsertrix_crawl(tmp.path());
+    let first = first_files(tmp.path(), &id);
+    let crawl = first[&gh].clone();
+    let (status, json) = get_json(public_router(tmp.path()), &lookup).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = json["items"].as_array().unwrap();
+    let found = items.iter().take_while(|it| it["url"] == GH_PAGE).count();
+    assert!(found > 0, "the page comes first: {json}");
+    assert!(items[..found]
+        .iter()
+        .all(|it| it["filename"] == gh.as_str()));
+    let seeds = &items[found..];
+    assert!(
+        !seeds.is_empty(),
+        "a seed page of the crawl follows: {json}"
+    );
+    for s in seeds {
+        assert_eq!(s["isSeed"], true, "{s}");
+        assert_eq!(s["crawl_id"], crawl.as_str(), "{s}");
+        let url = s["url"].as_str().unwrap();
+        assert!(
+            !url.starts_with(GH_PAGE),
+            "not a page of the URL looked up: {s}"
+        );
+        let file = s["filename"].as_str().unwrap();
+        assert_eq!(first[file], crawl, "a file of the same crawl: {s}");
+        // A real page of that file: looking it up finds it there.
+        let (_, found) = get_json(
+            public_router(tmp.path()),
+            &format!("/collection/{id}/pages?url={}", query_value(url)),
+        )
+        .await;
+        assert_eq!(found["items"][0]["filename"], file, "{found}");
+    }
+    assert_eq!(
+        json["total"], found,
+        "the total counts only the pages found"
+    );
+
+    // A page-list search is answered as before.
+    let (_, json) = get_json(
+        public_router(tmp.path()),
+        &format!("/collection/{id}/pages?search=hydrator"),
+    )
+    .await;
+    let items = json["items"].as_array().unwrap();
+    assert!(items.iter().all(|it| it.get("isSeed").is_none()), "{json}");
+}
+
+/// `s` as a query value: everything but unreserved characters percent-encoded.
+fn query_value(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}

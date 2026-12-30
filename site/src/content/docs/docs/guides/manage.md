@@ -26,7 +26,7 @@ What the controls are:
 
 ### Search every file when replaying
 
-When a page is replayed, its stylesheets, scripts and images are often in a different WACZ from the page itself. For a collection, ReplayWeb.page looks for them in the page's own file and then in at most three others, so in a collection of many files some pages replay unstyled or with images missing.
+When a page is replayed, its stylesheets, scripts and images are often in a different WACZ from the page itself. For a collection, ReplayWeb.page looks for them in the page's own file and then in at most three others: the first files of the page's crawl, if Browsertrix wrote that crawl into several files, or else three files of the collection that may belong to other crawls. So in a collection of many files, some pages can replay unstyled or with images missing, as when one site's captures are split across crawls by host name.
 
 Ticking **Search every file when replaying** on the collection's Edit form makes replay look in every file of the collection instead. Everything that was archived is found, but the first page a reader opens takes longer, because ReplayWeb.page opens every file before showing it: about 20 seconds for a 14-file collection streamed from cloud storage. Later pages in the same visit are quicker. Turn it on for a collection whose pages replay unstyled, and leave it off for one with many files that replays well.
 
