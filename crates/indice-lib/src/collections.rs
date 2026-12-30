@@ -754,16 +754,35 @@ impl Manifest {
                     .is_some_and(|b| b.host == bt.host && b.item_id == bt.item_id)
             })
             .collect();
-        // A file with no recorded capture time sorts after those with one.
-        files.sort_by(|a, b| {
-            (a.capture_start.is_none(), &a.capture_start, &a.name, &a.id).cmp(&(
-                b.capture_start.is_none(),
-                &b.capture_start,
-                &b.name,
-                &b.id,
-            ))
-        });
+        sort_in_crawl_order(&mut files);
         files
+    }
+
+    /// The crawls of collection `id` written into several of its WACZs, as
+    /// `crawl_files` groups them: each such file's id, with its crawl's file
+    /// ids, earliest first. A member that is a crawl on its own isn't listed.
+    ///
+    /// One pass over the members, for a collection's replay, where asking
+    /// `crawl_files` of each member would read every member once per member.
+    pub fn shared_crawls(&self, id: &str) -> BTreeMap<String, Vec<String>> {
+        let mut crawls: BTreeMap<(&str, &str), Vec<&Wacz>> = BTreeMap::new();
+        for w in self.members_of(id) {
+            if let Some(bt) = &w.browsertrix {
+                crawls
+                    .entry((bt.host.as_str(), bt.item_id.as_str()))
+                    .or_default()
+                    .push(w);
+            }
+        }
+        let mut by_file = BTreeMap::new();
+        for mut files in crawls.into_values().filter(|f| f.len() > 1) {
+            sort_in_crawl_order(&mut files);
+            let ids: Vec<String> = files.iter().map(|w| w.id.clone()).collect();
+            for file in &ids {
+                by_file.insert(file.clone(), ids.clone());
+            }
+        }
+        by_file
     }
 
     /// Remove the WACZ entry with `id`, returning it if present. Touches only the
@@ -783,6 +802,20 @@ impl Manifest {
             .position(|c| c.id == id)
             .map(|i| self.collections.remove(i))
     }
+}
+
+/// A crawl's files in the order they were written: by capture time, a file
+/// with none after those with one, then by name and id so the order is the
+/// same every time.
+fn sort_in_crawl_order(files: &mut [&Wacz]) {
+    files.sort_by(|a, b| {
+        (a.capture_start.is_none(), &a.capture_start, &a.name, &a.id).cmp(&(
+            b.capture_start.is_none(),
+            &b.capture_start,
+            &b.name,
+            &b.id,
+        ))
+    });
 }
 
 /// Read and parse a JSON file if it exists (`None` when absent).

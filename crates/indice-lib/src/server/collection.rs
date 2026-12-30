@@ -1,7 +1,7 @@
 //! Collection routes: the finding-aid page, its annotations index, and the
 //! machine-readable replay manifest + page list wabac.js consumes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::annotations::{self};
 use crate::collections::{Manifest, Wacz};
 use crate::i18n::FluentArg;
-use crate::search::PagesScope;
+use crate::search::{PageHit, PagesScope, SearchIndex};
 use crate::views;
 
 use super::*;
@@ -493,11 +493,16 @@ pub(super) async fn collection_replay_json(
         )
             .into_response();
     }
-    let files: Vec<(String, &Wacz)> = manifest
+    let crawls = manifest.shared_crawls(&id);
+    let files: Vec<ReplayFile> = manifest
         .members_of(&id)
-        .map(|w| (w.id.clone(), w))
+        .map(|w| ReplayFile {
+            name: w.id.clone(),
+            crawl: crawl_of(&crawls, &w.id).to_string(),
+            wacz: w,
+        })
         .collect();
-    let waczs: Vec<&Wacz> = files.iter().map(|(_, w)| *w).collect();
+    let waczs: Vec<&Wacz> = files.iter().map(|f| f.wacz).collect();
     // Searching every file means no pages lookup: given one, wabac looks for
     // a resource the page's file lacks in at most three others.
     let pages_url =
@@ -528,13 +533,16 @@ pub(super) fn collection_replay_source(manifest: &Manifest, id: &str) -> String 
 }
 
 /// The first 16 hex digits of a SHA-256 of the collection's members, each by
-/// its id and its file's hash, in id order, and of whether it searches every
-/// file. The hash is there because ReplayWeb.page never rereads a file it
-/// already holds under a name, so a file replaced under the same id needs a
-/// new version too; the setting, because it changes the manifest a reader's
-/// browser would otherwise keep.
+/// its id, its file's hash and, if it shares a crawl with other members, that
+/// crawl, in id order, and of whether it searches every file. The hash is
+/// there because ReplayWeb.page never rereads a file it already holds under a
+/// name, so a file replaced under the same id needs a new version too; the
+/// crawl and the setting, because they change the manifest a reader's browser
+/// would otherwise keep. A member alone in its crawl adds nothing for it, so
+/// collections without shared crawls keep their version.
 fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
     use sha2::Digest;
+    let crawls = manifest.shared_crawls(id);
     let mut members: Vec<(&str, &str)> = manifest
         .members_of(id)
         .map(|w| (w.id.as_str(), w.sha256.as_str()))
@@ -546,6 +554,10 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
         hash.update(id.as_bytes());
         hash.update(b" ");
         hash.update(sha256.as_bytes());
+        if let Some(files) = crawls.get(id) {
+            hash.update(b" ");
+            hash.update(files[0].as_bytes());
+        }
         hash.update(b"\n");
     }
     // After the members, in a line no member's can be (theirs hold a space).
@@ -562,13 +574,31 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
         .collect()
 }
 
+/// A file in a wabac manifest (`replay_manifest`): the name it is listed
+/// under, the crawl it belongs to, and the file.
+pub(super) struct ReplayFile<'a> {
+    /// What the pages lookup returns as `filename`, so wabac can match a
+    /// looked-up page to its file: a collection names a file by its WACZ id, a
+    /// crawl by its place in the crawl (`crawl_file_names`).
+    pub(super) name: String,
+    /// The manifest's `crawlId`, which wabac pairs with the `crawl_id` of the
+    /// seed pages a lookup names (`seed_pages`) to find where a crawl's
+    /// shared resources are.
+    pub(super) crawl: String,
+    pub(super) wacz: &'a Wacz,
+}
+
+/// The crawl member `id` of a collection belongs to, from
+/// `Manifest::shared_crawls`: the id of the crawl's earliest file, or the
+/// member's own id if it is a crawl on its own.
+fn crawl_of<'a>(crawls: &'a BTreeMap<String, Vec<String>>, id: &'a str) -> &'a str {
+    crawls.get(id).map_or(id, |files| files[0].as_str())
+}
+
 /// A wabac multi-WACZ manifest of `files`, for a collection's replay or for
 /// one crawl written into several WACZs (`crawl_replay_json`).
 ///
-/// Each file is listed under the name paired with it, which the pages
-/// endpoint at `pages_url` returns as `filename`, so wabac can match a
-/// looked-up page to its member: a collection names a file by its WACZ id, a
-/// crawl by its place in the crawl (`crawl_file_names`). With no `pages_url`
+/// Each file is listed under its name and crawl (`ReplayFile`). With no `pages_url`
 /// the manifest has no pages lookup, and wabac searches every file (a
 /// collection's `replay_search_all`). `hash` carries the
 /// `sha256:` prefix wabac expects.
@@ -581,7 +611,7 @@ fn collection_replay_version(manifest: &Manifest, id: &str) -> String {
 /// from a stored URL fails, wabac fetches the manifest again and takes the
 /// fresh URLs from it.
 pub(super) fn replay_manifest(
-    files: &[(String, &Wacz)],
+    files: &[ReplayFile],
     presigned: &HashMap<String, String>,
     pages_url: Option<String>,
     title: &str,
@@ -589,15 +619,16 @@ pub(super) fn replay_manifest(
 ) -> Response {
     let resources: Vec<serde_json::Value> = files
         .iter()
-        .map(|(name, w)| {
+        .map(|f| {
+            let w = f.wacz;
             let path = presigned
                 .get(&w.source.location())
                 .cloned()
                 .unwrap_or_else(|| viewer_source(w));
             let mut res = serde_json::json!({
-                "name": name,
+                "name": f.name,
                 "path": path,
-                "crawlId": name,
+                "crawlId": f.crawl,
             });
             // The member hash. wabac uses it as the member's identity, so every
             // member MUST have a distinct one (or none) — giving several members
@@ -680,19 +711,82 @@ pub(super) struct PagesParams {
 /// Tantivy index. Response shape is wabac's: `{ total, items: [{ url, ts, title,
 /// filename }] }`, where `filename` is the member WACZ id (== the manifest's
 /// `resources[].name`). `ts` is emitted as ISO 8601 so wabac's `new Date(ts)`
-/// parses it (the index stores a 14-digit timestamp).
+/// parses it (the index stores a 14-digit timestamp). An answer to a URL
+/// lookup also names seed pages of the crawls the pages are in
+/// (`seed_pages`).
 pub(super) async fn collection_pages(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Query(params): Query<PagesParams>,
 ) -> Response {
-    pages_response(&state, PagesFor::Collection(id), params).await
+    let crawls = match Manifest::open(&state.index_dir) {
+        Ok(m) => m.shared_crawls(&id),
+        Err(e) => return error_response(&L10n::default(), e),
+    };
+    pages_response(&state, PagesFor::Collection { id, crawls }, params).await
+}
+
+/// How many of a crawl's first files a collection's lookup names seed pages
+/// in (`seed_pages`): three, the files a crawl's own replay has wabac try for
+/// a resource a page's file lacks (`crawl_file_names`), so a collection finds
+/// what the crawl's replay finds.
+const SEED_FILES: usize = 3;
+
+/// For a collection's answer to a lookup of `url`, which found the pages
+/// `found`: a page in each of the first files of each crawl those pages are
+/// in, if the crawl was written into several files, with the crawl's id
+/// (`crawl_of`).
+///
+/// For a resource a page's file lacks, wabac tries the seed files of the
+/// page's crawl, which it learns only from items marked as seed pages in a
+/// lookup answer or the manifest; knowing none, it tries the first three
+/// files of the whole collection by name, usually files of other crawls. A
+/// Browsertrix crawl fetches the stylesheets and scripts its pages share in
+/// its first files. wabac records every item in an answer, but takes as the
+/// files holding the page only the leading items whose URL starts with the
+/// one looked up, so a seed page is never one of those, and comes after them.
+/// A file whose first pages all start with `url` (a site's root, say) names
+/// none.
+fn seed_pages(
+    s: &SearchIndex,
+    crawls: &BTreeMap<String, Vec<String>>,
+    found: &[PageHit],
+    url: &str,
+) -> anyhow::Result<Vec<(PageHit, String)>> {
+    let mut named = HashSet::new();
+    let mut seeds = Vec::new();
+    for hit in found {
+        let Some(files) = crawls.get(&hit.crawl_id) else {
+            continue;
+        };
+        if !named.insert(&files[0]) {
+            continue;
+        }
+        for file in files.iter().take(SEED_FILES) {
+            let (_, pages) = s.pages(
+                PagesScope::Crawls(std::slice::from_ref(file)),
+                None,
+                None,
+                0,
+                25,
+            )?;
+            if let Some(page) = pages.into_iter().find(|p| !p.url.starts_with(url)) {
+                seeds.push((page, files[0].clone()));
+            }
+        }
+    }
+    Ok(seeds)
 }
 
 /// What a pages endpoint answers for: [`crate::search::PagesScope`], owned, so
 /// it can move to the thread that reads the index.
 pub(super) enum PagesFor {
-    Collection(String),
+    /// The collection, and its crawls written into several of its files
+    /// (`Manifest::shared_crawls`).
+    Collection {
+        id: String,
+        crawls: BTreeMap<String, Vec<String>>,
+    },
     /// Each file's WACZ id, and the name its crawl's manifest lists it under.
     Crawls(Vec<(String, String)>),
 }
@@ -719,42 +813,58 @@ pub(super) async fn pages_response(
     let PagesParams { url, search, .. } = params;
     // What each hit's file is called in the manifest: its id, unless renamed.
     let names: HashMap<String, String> = match &scope {
-        PagesFor::Collection(_) => HashMap::new(),
+        PagesFor::Collection { .. } => HashMap::new(),
         PagesFor::Crawls(files) => files.iter().cloned().collect(),
     };
     match state
         .read_index(move |s| match &scope {
-            PagesFor::Collection(id) => s.pages(
-                PagesScope::Collection(id),
-                url.as_deref(),
-                search.as_deref(),
-                offset,
-                page_size,
-            ),
+            PagesFor::Collection { id, crawls } => {
+                let (total, hits) = s.pages(
+                    PagesScope::Collection(id),
+                    url.as_deref(),
+                    search.as_deref(),
+                    offset,
+                    page_size,
+                )?;
+                let seeds = match url.as_deref() {
+                    Some(url) => seed_pages(s, crawls, &hits, url)?,
+                    None => Vec::new(),
+                };
+                Ok((total, hits, seeds))
+            }
             PagesFor::Crawls(files) => {
                 let ids: Vec<String> = files.iter().map(|(id, _)| id.clone()).collect();
-                s.pages(
+                let (total, hits) = s.pages(
                     PagesScope::Crawls(&ids),
                     url.as_deref(),
                     search.as_deref(),
                     offset,
                     page_size,
-                )
+                )?;
+                Ok((total, hits, Vec::new()))
             }
         })
         .await
     {
-        Ok((total, hits)) => {
+        Ok((total, hits, seeds)) => {
+            let item = |h: &PageHit| {
+                serde_json::json!({
+                    "url": h.url,
+                    "ts": ts_to_iso(&h.timestamp),
+                    "title": h.title,
+                    "filename": names.get(&h.crawl_id).unwrap_or(&h.crawl_id),
+                })
+            };
+            // The seed pages after the pages found: `total` counts only those.
             let items: Vec<serde_json::Value> = hits
                 .iter()
-                .map(|h| {
-                    serde_json::json!({
-                        "url": h.url,
-                        "ts": ts_to_iso(&h.timestamp),
-                        "title": h.title,
-                        "filename": names.get(&h.crawl_id).unwrap_or(&h.crawl_id),
-                    })
-                })
+                .map(item)
+                .chain(seeds.iter().map(|(h, crawl)| {
+                    let mut seed = item(h);
+                    seed["isSeed"] = serde_json::Value::Bool(true);
+                    seed["crawl_id"] = serde_json::Value::String(crawl.clone());
+                    seed
+                }))
                 .collect();
             (
                 StatusCode::OK,

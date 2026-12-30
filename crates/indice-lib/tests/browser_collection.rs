@@ -351,9 +351,9 @@ async fn a_crawls_page_replays_with_a_stylesheet_from_another_of_its_files() {
 /// neither. Returns each file's WACZ id by name.
 ///
 /// For a resource its page's file lacks, wabac tries the first three files
-/// by name in sorted order, so the first file is given the id that sorts
-/// last (`ffffffff`): only a manifest that names the files otherwise puts
-/// it among the three.
+/// by name in sorted order, so the first file is written under a name whose
+/// WACZ id sorts last: only a manifest that names the files otherwise, or a
+/// lookup that names the crawl's first files, puts it among those tried.
 fn split_crawl(
     home: &std::path::Path,
     coll: &str,
@@ -400,15 +400,39 @@ fn split_crawl(
             ),
         ));
     }
+    // A WACZ's id is a hash of where it is filed (`collections::wacz_id`), so
+    // the first file's name is the first `first-{n}` whose id sorts last.
+    let id_of = |file: &str| {
+        let slug = indice_lib::collections::slugify(coll);
+        indice_lib::collections::wacz_id(&indice_lib::collections::Source::File(
+            std::path::Path::new("archive")
+                .join(slug)
+                .join(format!("{file}.wacz")),
+        ))
+    };
+    let last = files[1..]
+        .iter()
+        .map(|(name, _)| id_of(name))
+        .max()
+        .unwrap();
+    let first_file = (0..)
+        .map(|n| format!("first-{n}"))
+        .find(|file| id_of(file) > last)
+        .unwrap();
     let mut ids = std::collections::HashMap::new();
     for (name, records) in &files {
-        let warc = warcs.join(format!("{name}.warc"));
+        let file = if *name == "first" {
+            first_file.as_str()
+        } else {
+            name
+        };
+        let warc = warcs.join(format!("{file}.warc"));
         std::fs::write(&warc, records).unwrap();
         let built = indice_lib::wacz_build::build_wacz(
             &[warc],
             &indice_lib::wacz_build::WaczBuildMeta::default(),
             &home.join("archive"),
-            name,
+            file,
         )
         .unwrap();
         indice_lib::index::index_path(&built.path, home, None, coll).unwrap();
@@ -416,23 +440,14 @@ fn split_crawl(
         let w = manifest
             .waczs
             .iter()
-            .find(|w| w.source.location().ends_with(&format!("/{name}.wacz")));
+            .find(|w| w.source.location().ends_with(&format!("/{file}.wacz")));
         ids.insert(*name, w.unwrap().id.clone());
     }
-    let waczs = home.join("index").join("waczs.json");
-    let rewrite = |f: &dyn Fn(&mut serde_json::Value)| {
-        let mut v: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&waczs).unwrap()).unwrap();
-        v.as_array_mut().unwrap().iter_mut().for_each(f);
-        std::fs::write(&waczs, serde_json::to_vec(&v).unwrap()).unwrap();
-    };
-    let first = ids["first"].clone();
-    rewrite(&|w| {
-        if w["id"] == first.as_str() {
-            w["id"] = serde_json::json!("ffffffff");
-        }
-    });
-    ids.insert("first", "ffffffff".to_string());
+    assert!(
+        ids.iter()
+            .all(|(name, id)| *name == "first" || *id < ids["first"]),
+        "the first file's id sorts last: {ids:?}"
+    );
     ids
 }
 
@@ -472,6 +487,46 @@ async fn a_collection_that_searches_every_file_finds_a_stylesheet_in_any_of_them
 
     assert_ne!(looked_up.unwrap(), STYLED, "not among the files tried");
     assert_eq!(searched.unwrap(), STYLED, "every file was searched");
+}
+
+/// A collection replays a page of a crawl written into several files with a
+/// stylesheet from the crawl's first file, as the crawl's own replay does,
+/// without searching every file. In the same browser, the page is unstyled
+/// while the files are separate crawls, since the first file's id sorts last
+/// and wabac tries only the first three; recorded as one Browsertrix crawl,
+/// the collection's lookup names the crawl's first files and the page is
+/// styled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a running WebDriver (chromedriver) and browser; run with --ignored"]
+async fn a_collection_replays_a_crawls_page_with_a_stylesheet_from_its_first_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let coll = "Split Crawl";
+    split_crawl(tmp.path(), coll);
+    let id = indice_lib::collections::slugify(coll);
+    let waczs = tmp.path().join("index").join("waczs.json");
+    let (addr, server) = serve(tmp.path(), public_config(tmp.path())).await;
+    let viewer = format!("http://{addr}/collection/{id}/20250125223202/{PAGE}");
+    let driver = connect_driver().await;
+
+    let separate = probe_color(&driver, &viewer).await;
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&waczs).unwrap()).unwrap();
+    for w in v.as_array_mut().unwrap() {
+        w["browsertrix"] = serde_json::json!({
+            "host": "https://app.browsertrix.com",
+            "item_id": "manual-20250125223202-f7a72d33-167",
+        });
+    }
+    std::fs::write(&waczs, serde_json::to_vec(&v).unwrap()).unwrap();
+    let one_crawl = probe_color(&driver, &viewer).await;
+    let _ = driver.quit().await;
+    server.abort();
+
+    assert_ne!(separate.unwrap(), STYLED, "not among the files tried");
+    assert_eq!(
+        one_crawl.unwrap(),
+        STYLED,
+        "the crawl's first file was read"
+    );
 }
 
 /// A streamed Browsertrix crawl replays on a reader's later visit, after the
